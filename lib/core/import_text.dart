@@ -3,6 +3,41 @@ import 'dart:typed_data';
 
 import 'package:html/parser.dart' as html;
 
+/// A timestamp with an explicit offset ("2023-11-03 04:01:07+00") in local
+/// time. Returns null for dates without an offset and partial or invalid
+/// dates. With [midnightIsDay], an exact midnight stands for a calendar day
+/// rather than a moment, so it is null too.
+DateTime? readZonedTimestamp(Object? raw, {bool midnightIsDay = true}) {
+  if (raw is! String) return null;
+  final match = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$',
+  ).firstMatch(raw.trim());
+  if (match == null) return null;
+  final [year, month, day] = [
+    for (var i = 1; i <= 3; i++) int.parse(match[i]!),
+  ];
+  final calendar = DateTime.utc(year, month, day);
+  if (year == 0 || calendar.month != month || calendar.day != day) return null;
+  if (midnightIsDay && match[4] == '00:00' && (match[5] ?? '00') == '00') {
+    return null;
+  }
+  return DateTime.tryParse(raw.trim())?.toLocal();
+}
+
+/// When an Anime-Planet export was made, or now if it does not say. Progress
+/// changed in the app after this moment is newer than the file.
+int animePlanetExportedAt(Map document) {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final export = document['export'];
+  final at = export is Map
+      ? readZonedTimestamp(
+          export['date'],
+          midnightIsDay: false,
+        )?.millisecondsSinceEpoch
+      : null;
+  return at == null || at > now ? now : at;
+}
+
 /// Reads data only. HTML exports are never executed or loaded in a web view.
 String readImportText(Uint8List bytes) {
   final text = utf8.decode(bytes).replaceFirst('\uFEFF', '').trim();

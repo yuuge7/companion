@@ -13,6 +13,8 @@ const csvColumns = [
   'last_updated',
   'read_url',
   'cover_url',
+  'current_volume',
+  'total_volumes',
 ];
 
 /// The shelf as CSV for spreadsheets: RFC 4180 quoting, CRLF rows, and a
@@ -37,6 +39,8 @@ String toCsv(List<MangaEntry> entries) {
           _date(e.lastUpdated),
           _text(e.readUrl),
           _text(e.coverUrl),
+          '${e.currentVolume}',
+          e.totalVolumes?.toString() ?? '',
         ].join(','),
       )
       ..write('\r\n');

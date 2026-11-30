@@ -161,7 +161,16 @@ void main() {
         expect(entry.title, 'Example & title');
         expect(entry.rating, 4.5);
         expect(entry.rewatches, 1);
-        expect(entry.finishedDate, '2021-01-02');
+        // 22:00 UTC is already the next day in some time zones.
+        expect(
+          entry.finishedDate,
+          DateTime.utc(
+            2021,
+            1,
+            2,
+            22,
+          ).toLocal().toIso8601String().substring(0, 10),
+        );
       }
     },
   );

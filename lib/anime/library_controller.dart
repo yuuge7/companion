@@ -291,6 +291,15 @@ class AnimeLibraryController extends LibraryController {
       ),
     ),
   ];
+
+  /// Imported titles share one update time; their own dates order them.
+  static int _byActivity(AnimeEntry a, AnimeEntry b) {
+    String date(AnimeEntry e) =>
+        e.finishedDate.isEmpty ? e.startedDate : e.finishedDate;
+    final updated = b.updatedAt.compareTo(a.updatedAt);
+    return updated != 0 ? updated : date(b).compareTo(date(a));
+  }
+
   @override
   List<LibraryRowData> rows(LibraryDisplayQuery query) {
     final search = query.search.trim().toLowerCase();
@@ -313,7 +322,7 @@ class AnimeLibraryController extends LibraryController {
         'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
         'rating' => b.rating.compareTo(a.rating),
         'progress' => (b.progress ?? -1).compareTo(a.progress ?? -1),
-        _ => b.updatedAt.compareTo(a.updatedAt),
+        _ => _byActivity(a, b),
       },
     );
     return (query.descending ? entries.reversed : entries)

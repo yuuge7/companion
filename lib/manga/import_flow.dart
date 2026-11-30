@@ -57,7 +57,7 @@ Future<ImportOutcome?> pickAndImport(
   }
   if (!context.mounted) return null;
 
-  final plan = state.planMerge(backup.entries);
+  final plan = state.planMerge(backup.entries, source: backup.source);
   final mode = await showImportPreview(
     context,
     state: state,

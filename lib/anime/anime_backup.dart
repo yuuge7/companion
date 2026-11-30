@@ -87,7 +87,8 @@ class AnimeBackup {
   }
 
   /// AP exports progress, status, rating, watch count and dates, but no series
-  /// format, length or runtime. Keep those unknown instead of guessing TV/minutes.
+  /// format or runtime. Keep those unknown instead of guessing TV/minutes.
+  /// A watched title's episode count is its length; others stay unknown.
   static List<AnimeEntry> _animePlanet(Map document) {
     final rows = document['entries'];
     if (rows is! List || rows.isEmpty) {
@@ -102,6 +103,7 @@ class AnimeBackup {
     final result = <AnimeEntry>[];
     final ids = <String>{};
     final now = DateTime.now().millisecondsSinceEpoch;
+    final exportedAt = animePlanetExportedAt(document);
     for (var i = 0; i < rows.length; i++) {
       try {
         final row = rows[i];
@@ -147,10 +149,13 @@ class AnimeBackup {
           return value.toInt();
         }
 
-        String date(String key) {
+        // Older versions always used the [written] date, ignoring the offset.
+        String date(String key, {bool written = false}) {
           final raw = row[key];
           if (raw == null || raw == '') return '';
           if (raw is! String) throw FormatException('Invalid $key.');
+          final zoned = written ? null : readZonedTimestamp(raw);
+          if (zoned != null) return zoned.toIso8601String().substring(0, 10);
           final match = RegExp(
             r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[ T].*)?$',
           ).firstMatch(raw.trim());
@@ -176,21 +181,42 @@ class AnimeBackup {
           throw const FormatException('Invalid Anime-Planet rating.');
         }
         final times = count('times');
+        final episodes = count('eps');
+        final started = date('started');
+        final completed = date('completed');
+        // Moving a title back to "want to watch" leaves its old dates behind,
+        // and for dropped or stalled titles "completed" is when they stopped,
+        // even during a rewatch.
+        final unstarted =
+            status == AnimeStatus.planned || status == AnimeStatus.wontWatch;
+        final finished =
+            status == AnimeStatus.completed ||
+            (status == AnimeStatus.watching && times > 0);
         final entry = AnimeEntry(
           id: id,
           title: title,
           animeFormat: AnimeFormat.unknown,
           status: status,
-          currentEpisode: count('eps'),
+          currentEpisode: episodes,
+          totalEpisodes: status == AnimeStatus.completed && episodes > 0
+              ? episodes
+              : null,
           rating: rating,
           rewatches: times > 1 ? times - 1 : 0,
-          startedDate: date('started'),
-          finishedDate: date('completed'),
+          startedDate: unstarted ? '' : started,
+          finishedDate: finished ? completed : '',
           addedAt: now,
-          updatedAt: now,
+          updatedAt: exportedAt,
         );
         result.add(
-          AnimeEntry.fromJson(entry.toJson(), fromAnimePlanetExport: true),
+          AnimeEntry.fromJson(
+            entry.toJson(),
+            fromAnimePlanetExport: true,
+            legacyDates: (
+              started: date('started', written: true),
+              finished: date('completed', written: true),
+            ),
+          ),
         );
       } catch (error) {
         throw FormatException(

@@ -149,6 +149,14 @@ class _StatsSheet extends StatelessWidget {
                 'Chapters read',
                 groupDigits(state.totalChaptersRead),
               ),
+              if (state.totalVolumesRead > 0) ...[
+                Divider(color: t.rule, height: 1),
+                _line(
+                  context,
+                  'Volumes read',
+                  groupDigits(state.totalVolumesRead),
+                ),
+              ],
               Divider(color: t.rule, height: 1),
               _line(
                 context,

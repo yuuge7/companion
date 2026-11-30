@@ -255,15 +255,68 @@ void main() {
 
       final [berserk, monster, later] = parsed.entries;
       expect(berserk.currentChapter, 300);
-      expect(berserk.rating, 5);
+      expect(berserk.rating, 4.5);
       expect(berserk.addedAt, DateTime(2020, 1, 15).millisecondsSinceEpoch);
 
       expect(monster.status, ShelfStatus.read);
       expect(monster.totalChapters, 162);
+      expect(monster.currentVolume, 18);
+      expect(monster.totalVolumes, 18);
+      expect(monster.unit, 'chapters');
       expect(monster.rereads, 0); // read once
       expect(monster.lastUpdated, DateTime(2021, 5).millisecondsSinceEpoch);
 
       expect(later.status, ShelfStatus.planned);
+    });
+
+    test('keeps volumes, half stars, local times and the export date', () {
+      final parsed = parseBackupFile(
+        bytesOf('''
+{"user":{"name":"someone"},
+ "export":{"type":"manga","date":"2025-11-20 15:44+0000","version":"0.1a"},
+ "entries":[
+  {"name":"By volume","status":"read","started":"2020-12-21 14:42:00+00",
+   "completed":"2024-08-06 22:28:12+00","rating":3.5,"ch":0,"vol":42},
+  {"name":"Paused novel","status":"stalled","started":"2021-12-31 19:20:35+00",
+   "completed":"2024-11-24 23:05:36+00","rating":4,"ch":0,"vol":5},
+  {"name":"Moved back","status":"want to read",
+   "started":"2024-12-07 03:59:57+00","completed":null,"rating":0,"ch":0,
+   "vol":0},
+  {"name":"Never","status":"Won\u2019t read","rating":0,"ch":0,"vol":0}
+ ]}'''),
+      )!;
+      final [read, paused, planned] = parsed.entries;
+      final exportedAt = DateTime.utc(
+        2025,
+        11,
+        20,
+        15,
+        44,
+      ).millisecondsSinceEpoch;
+
+      expect(read.rating, 3.5);
+      expect((read.position, read.total, read.unit), (42, 42, 'volumes'));
+      expect(read.isDone, isTrue);
+      expect(read.totalChapters, isNull);
+      expect(
+        read.finishedAt,
+        DateTime.utc(2024, 8, 6, 22, 28, 12).millisecondsSinceEpoch,
+      );
+      expect(read.lastUpdated, read.finishedAt);
+
+      expect(
+        (paused.position, paused.total, paused.unit),
+        (5, null, 'volumes'),
+      );
+      expect(paused.finishedAt, isNull);
+      expect(paused.lastUpdated, exportedAt);
+
+      expect(planned.startedAt, isNull);
+      expect(planned.finishedAt, isNull);
+
+      for (final entry in parsed.entries) {
+        expect(MangaEntry.fromJson(entry.toJson()).toJson(), entry.toJson());
+      }
     });
 
     test('an anime export is rejected before an empty replace is offered', () {

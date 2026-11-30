@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import 'importers.dart';
 import 'models/manga_entry.dart';
 import 'storage.dart';
 
@@ -181,16 +182,19 @@ class AppState extends ChangeNotifier {
     await _persist();
   }
 
-  /// Steps the chapter by [dir] and logs it. Stepping forward on a title
+  /// Steps the chapter by [dir] and logs it, or the volume for a title
+  /// followed by volume. Stepping forward on a title
   /// that is planned or on hold puts it back on reading. Returns the entry
   /// as it was, or null when nothing changed.
   Future<MangaEntry?> bumpChapter(String id, int dir) async {
     final before = byId(id);
     if (before == null) return null;
     if (dir > 0 && before.isDone) return null;
-    if (dir < 0 && before.currentChapter <= 0) return null;
+    if (dir < 0 && before.position <= 0) return null;
     final now = _now();
-    var next = before.recordProgress(before.currentChapter + dir, now: now);
+    var next = before.countsVolumes
+        ? before.recordVolume(before.currentVolume + dir, now: now)
+        : before.recordProgress(before.currentChapter + dir, now: now);
     if (dir > 0 &&
         (next.status == ShelfStatus.planned ||
             next.status == ShelfStatus.onHold)) {
@@ -208,7 +212,7 @@ class AppState extends ChangeNotifier {
     return before;
   }
 
-  Future<void> setRating(String id, int rating) async {
+  Future<void> setRating(String id, num rating) async {
     final e = byId(id);
     if (e != null) {
       await _replace(e.copyWith(rating: rating, lastUpdated: _now()));
@@ -253,7 +257,15 @@ class AppState extends ChangeNotifier {
   /// from another app does not duplicate. A match only wins when its
   /// [MangaEntry.lastUpdated] is newer, so an old backup can never roll
   /// your progress back.
-  ImportPlan planMerge(List<MangaEntry> imported) {
+  ///
+  /// Only the app's own backups from [source] always carry volumes, so only
+  /// there does 0 mean none read. An Anime-Planet list also restores what
+  /// older versions lost when they imported it.
+  ImportPlan planMerge(
+    List<MangaEntry> imported, {
+    BackupSource source = BackupSource.mangaCompanion,
+  }) {
+    final partial = source != BackupSource.mangaCompanion;
     // A file can list the same title twice; keep its newest copy.
     final byTitle = <String, MangaEntry>{};
     for (final inc in imported) {
@@ -280,22 +292,58 @@ class AppState extends ChangeNotifier {
         added.add(inc);
         continue;
       }
+      final legacy =
+          source == BackupSource.animePlanet && _isLegacyCopy(mine, inc);
+      // Older versions saved the start as the added date too. One that still
+      // matches was never edited; use the file's, even if it has none.
+      final replaceStart = legacy && mine.startedAt == mine.addedAt;
       if (inc.lastUpdated <= mine.lastUpdated) {
-        skipped.add(inc);
+        if (legacy && _lostDetails(mine, inc)) {
+          updated.add(
+            mine.copyWith(
+              rating: inc.rating,
+              currentVolume: inc.currentVolume,
+              totalVolumes: inc.totalVolumes,
+              countsVolumes: inc.countsVolumes,
+              addedAt: inc.addedAt,
+              startedAt: replaceStart ? inc.startedAt : mine.startedAt,
+            ),
+          );
+        } else {
+          skipped.add(inc);
+        }
         continue;
       }
+      final keepUnit =
+          partial &&
+          inc.currentChapter == 0 &&
+          (mine.currentChapter > 0 || !inc.countsVolumes);
       // Other trackers' files carry less than ours (no cover, no rating,
       // no history), so keep what the shelf has wherever the file is blank.
       updated.add(
         inc.copyWith(
           id: mine.id,
-          addedAt: inc.addedAt < mine.addedAt ? inc.addedAt : mine.addedAt,
+          addedAt: legacy || inc.addedAt < mine.addedAt
+              ? inc.addedAt
+              : mine.addedAt,
           coverUrl: inc.coverUrl.isEmpty ? mine.coverUrl : null,
           readUrl: inc.readUrl.isEmpty ? mine.readUrl : null,
+          // A file that only counts volumes says nothing about chapters.
+          currentChapter: partial && inc.countsVolumes
+              ? mine.currentChapter
+              : null,
           totalChapters: inc.totalChapters ?? mine.totalChapters,
+          currentVolume: partial && inc.currentVolume == 0
+              ? mine.currentVolume
+              : null,
+          totalVolumes:
+              inc.totalVolumes ?? (partial ? mine.totalVolumes : null),
+          countsVolumes: keepUnit ? mine.countsVolumes : null,
           rating: inc.rating == 0 ? mine.rating : null,
           rereads: inc.rereads == 0 ? mine.rereads : null,
-          startedAt: inc.startedAt ?? mine.startedAt,
+          startedAt: replaceStart
+              ? inc.startedAt
+              : inc.startedAt ?? mine.startedAt,
           finishedAt: inc.finishedAt ?? mine.finishedAt,
           history: inc.history.isEmpty ? mine.history : null,
           collection: inc.collection.isTracked ? null : mine.collection,
@@ -304,6 +352,29 @@ class AppState extends ChangeNotifier {
     }
     return ImportPlan(added: added, updated: updated, skipped: skipped);
   }
+
+  /// Older versions saved [inc]'s start as local midnight on its UTC date.
+  /// Later versions keep the exact time, so a repaired copy, or one they
+  /// imported, never matches.
+  static bool _isLegacyCopy(MangaEntry mine, MangaEntry inc) {
+    final utc = DateTime.fromMillisecondsSinceEpoch(inc.addedAt, isUtc: true);
+    final midnight = DateTime(
+      utc.year,
+      utc.month,
+      utc.day,
+    ).millisecondsSinceEpoch;
+    return mine.addedAt == midnight && inc.addedAt != midnight;
+  }
+
+  /// [mine] still holds what older versions saved for [inc]: the same shelf
+  /// and chapter, no reading logged, no volumes and a whole-star rating.
+  static bool _lostDetails(MangaEntry mine, MangaEntry inc) =>
+      mine.status == inc.status &&
+      mine.currentChapter == inc.currentChapter &&
+      mine.history.isEmpty &&
+      mine.currentVolume == 0 &&
+      mine.totalVolumes == null &&
+      mine.rating == inc.rating.round();
 
   Future<void> applyMerge(ImportPlan plan) async {
     for (final next in plan.updated) {
@@ -321,11 +392,14 @@ class AppState extends ChangeNotifier {
   int get totalChaptersRead =>
       _entries.fold(0, (sum, e) => sum + e.currentChapter);
 
+  int get totalVolumesRead =>
+      _entries.fold(0, (sum, e) => sum + e.currentVolume);
+
   double get averageRating {
     final rated = _entries.where(
       (e) => e.status == ShelfStatus.read && e.rating > 0,
     );
     if (rated.isEmpty) return 0;
-    return rated.fold<int>(0, (s, e) => s + e.rating) / rated.length;
+    return rated.fold<num>(0, (s, e) => s + e.rating) / rated.length;
   }
 }

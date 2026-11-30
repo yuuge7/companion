@@ -47,6 +47,7 @@ class AnimeEntry {
     this.rewatches = 0,
     this.malId,
     this.fromAnimePlanetExport = false,
+    this.legacyDates,
     int? addedAt,
     int? updatedAt,
     List<Map<String, dynamic>> history = const [],
@@ -76,6 +77,9 @@ class AnimeEntry {
 
   /// Transient import information; never included in a saved backup.
   final bool fromAnimePlanetExport;
+
+  /// The dates older versions saved for this AP row. Also never saved.
+  final ({String started, String finished})? legacyDates;
 
   /// Only explicit progress actions get a date. Imported progress has no invented history.
   final List<Map<String, dynamic>> history;
@@ -112,6 +116,31 @@ class AnimeEntry {
     return sameTitle.length == 1 ? sameTitle.single : null;
   }
 
+  /// Whether merging should apply this entry to its match, [previous].
+  bool importUpdates(AnimeEntry previous) {
+    if (updatedAt > previous.updatedAt) return true;
+    // Older versions stamped AP imports with the import time instead of the
+    // export date. A copy they saved from this same row, never edited since,
+    // can still get its missing length and corrected dates.
+    return _isUntouchedImport(previous) &&
+        previous.status == status &&
+        previous.currentEpisode == currentEpisode &&
+        previous.rating == rating &&
+        previous.rewatches == rewatches &&
+        previous.startedDate == legacyDates?.started &&
+        previous.finishedDate == legacyDates?.finished &&
+        (previous.startedDate != startedDate ||
+            previous.finishedDate != finishedDate ||
+            (previous.totalEpisodes == null && totalEpisodes != null));
+  }
+
+  /// Older versions gave an AP import one time for both; any edit moves
+  /// [updatedAt].
+  bool _isUntouchedImport(AnimeEntry previous) =>
+      fromAnimePlanetExport &&
+      previous.id == id &&
+      previous.addedAt == previous.updatedAt;
+
   AnimeEntry importOver(AnimeEntry previous) {
     if (!fromAnimePlanetExport) {
       return AnimeEntry.fromJson(toJson()..['id'] = previous.id);
@@ -122,14 +151,25 @@ class AnimeEntry {
       ..['status'] = status.name
       ..['rating'] = rating
       ..['rewatches'] = rewatches
-      ..['updatedAt'] = updatedAt;
-    if (startedDate.isNotEmpty) json['startedDate'] = startedDate;
-    if (finishedDate.isNotEmpty) json['finishedDate'] = finishedDate;
+      ..['updatedAt'] = updatedAt > previous.updatedAt
+          ? updatedAt
+          : previous.updatedAt;
+    // A missing date keeps the saved one, unless an older version took that
+    // date from this same row and it is now known to be stale.
+    final untouched = _isUntouchedImport(previous);
+    if (startedDate.isNotEmpty ||
+        (untouched && previous.startedDate == legacyDates?.started)) {
+      json['startedDate'] = startedDate;
+    }
+    if (finishedDate.isNotEmpty ||
+        (untouched && previous.finishedDate == legacyDates?.finished)) {
+      json['finishedDate'] = finishedDate;
+    }
     if (!previous.isMovie) {
       json['currentEpisode'] = currentEpisode;
-      if (previous.totalEpisodes != null &&
+      if (previous.totalEpisodes == null ||
           currentEpisode > previous.totalEpisodes!) {
-        json['totalEpisodes'] = null;
+        json['totalEpisodes'] = totalEpisodes;
       }
     }
     return AnimeEntry.fromJson(json);
@@ -198,6 +238,7 @@ class AnimeEntry {
   factory AnimeEntry.fromJson(
     Map<String, dynamic> json, {
     bool fromAnimePlanetExport = false,
+    ({String started, String finished})? legacyDates,
   }) {
     int? number(String key, {int min = 0, int max = 100000}) {
       final raw = json[key];
@@ -311,6 +352,7 @@ class AnimeEntry {
       updatedAt: number('updatedAt', max: 8640000000000000),
       history: events,
       fromAnimePlanetExport: fromAnimePlanetExport,
+      legacyDates: legacyDates,
     );
   }
 }

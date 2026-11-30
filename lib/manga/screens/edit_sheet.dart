@@ -76,12 +76,15 @@ class _EditSheetState extends State<_EditSheet> {
   late final TextEditingController _readUrl;
   late final TextEditingController _currentCh;
   late final TextEditingController _totalCh;
+  late final TextEditingController _currentVol;
+  late final TextEditingController _totalVol;
   late final TextEditingController _rereads;
   late final TextEditingController _started;
   late final TextEditingController _finished;
   bool _startedChanged = false;
   bool _finishedChanged = false;
   late ShelfStatus _status;
+  late bool _countsVolumes;
   String? _error;
   final _form = GlobalKey<FormState>();
   late PhysicalCollection _collection;
@@ -120,10 +123,17 @@ class _EditSheetState extends State<_EditSheet> {
     _totalCh = TextEditingController(
       text: e?.totalChapters == null ? '' : '${e!.totalChapters}',
     );
+    _currentVol = TextEditingController(
+      text: e == null || e.currentVolume == 0 ? '' : '${e.currentVolume}',
+    );
+    _totalVol = TextEditingController(
+      text: e?.totalVolumes == null ? '' : '${e!.totalVolumes}',
+    );
     _rereads = TextEditingController(
       text: e == null || e.rereads == 0 ? '' : '${e.rereads}',
     );
     _status = e?.status ?? ShelfStatus.reading;
+    _countsVolumes = e?.countsVolumes ?? false;
     _started = TextEditingController(text: _dateText(e?.startedAt));
     _finished = TextEditingController(text: _dateText(e?.finishedAt));
   }
@@ -136,6 +146,8 @@ class _EditSheetState extends State<_EditSheet> {
       _readUrl,
       _currentCh,
       _totalCh,
+      _currentVol,
+      _totalVol,
       _rereads,
       _started,
       _finished,
@@ -158,6 +170,10 @@ class _EditSheetState extends State<_EditSheet> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final chapter = int.tryParse(_currentCh.text.trim()) ?? 0;
     final total = int.tryParse(_totalCh.text.trim());
+    final volumeText = int.tryParse(_currentVol.text.trim()) ?? 0;
+    final volume = volumeText < 0 ? 0 : volumeText;
+    final totalVolumesText = int.tryParse(_totalVol.text.trim()) ?? 0;
+    final totalVolumes = totalVolumesText > 0 ? totalVolumesText : null;
     final rereads = int.tryParse(_rereads.text.trim()) ?? 0;
 
     final initial = widget.initial;
@@ -171,6 +187,9 @@ class _EditSheetState extends State<_EditSheet> {
         readUrl: _readUrl.text.trim(),
         currentChapter: chapter,
         totalChapters: total,
+        currentVolume: volume,
+        totalVolumes: totalVolumes,
+        countsVolumes: _countsVolumes,
         status: _status,
         rereads: rereads,
         finishedAt: _status == ShelfStatus.read ? now : null,
@@ -182,9 +201,12 @@ class _EditSheetState extends State<_EditSheet> {
             coverUrl: _coverUrl.text.trim(),
             readUrl: _readUrl.text.trim(),
             totalChapters: total,
+            totalVolumes: totalVolumes,
+            countsVolumes: _countsVolumes,
             rereads: rereads,
           )
           .recordProgress(chapter, now: now)
+          .recordVolume(volume, now: now)
           .moveTo(_status, now: now)
           .copyWith(lastUpdated: now);
     }
@@ -425,7 +447,8 @@ class _EditSheetState extends State<_EditSheet> {
                               child: Text(
                                 '"${dup.title}" is already on your '
                                 '${dup.status.label.toLowerCase()} shelf, at '
-                                'chapter ${dup.currentChapter}.',
+                                '${dup.countsVolumes ? 'volume' : 'chapter'} '
+                                '${dup.position}.',
                                 style: Type.bodySm.copyWith(color: t.danger),
                               ),
                             ),
@@ -471,6 +494,46 @@ class _EditSheetState extends State<_EditSheet> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _field(
+                          label: 'Volumes read',
+                          controller: _currentVol,
+                          hint: '0',
+                          numeric: true,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                      const SizedBox(width: 18),
+                      Expanded(
+                        child: _field(
+                          label: 'Volumes in total',
+                          controller: _totalVol,
+                          hint: 'blank if ongoing',
+                          numeric: true,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  DropdownButtonFormField<bool>(
+                    initialValue: _countsVolumes,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Track progress by',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: false, child: Text('Chapters')),
+                      DropdownMenuItem(value: true, child: Text('Volumes')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setState(() => _countsVolumes = value);
+                    },
                   ),
                   const SizedBox(height: 18),
                   _field(

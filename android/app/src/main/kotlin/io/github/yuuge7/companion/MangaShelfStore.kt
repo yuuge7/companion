@@ -43,12 +43,21 @@ object MangaShelfStore {
             .filter { it.optString("status", "reading") == "reading" }
             .sortedByDescending { it.optLong("lastUpdated") }
 
+    private fun count(e: JSONObject, key: String): Int? =
+        if (e.isNull(key)) null else e.optInt(key).takeIf { it > 0 }
+
+    /** Same as MangaEntry.countsVolumes; missing means chapters. */
+    fun countsVolumes(e: JSONObject): Boolean = e.optBoolean("countsVolumes")
+
+    fun position(e: JSONObject): Int =
+        e.optInt(if (countsVolumes(e)) "currentVolume" else "currentChapter")
+
     fun total(e: JSONObject): Int? =
-        if (e.isNull("totalChapters")) null else e.optInt("totalChapters").takeIf { it > 0 }
+        count(e, if (countsVolumes(e)) "totalVolumes" else "totalChapters")
 
     fun isDone(e: JSONObject): Boolean {
         val total = total(e) ?: return false
-        return e.optInt("currentChapter") >= total
+        return position(e) >= total
     }
 
     private fun find(shelf: JSONArray, id: String): JSONObject? =
@@ -56,19 +65,21 @@ object MangaShelfStore {
             .mapNotNull { shelf.optJSONObject(it) }
             .firstOrNull { it.optString("id") == id }
 
-    /** One chapter forward, logged in the title's history. */
+    /** One chapter forward, logged in the title's history, or one volume. */
     fun bump(context: Context, id: String): Boolean {
         val shelf = load(context) ?: return false
         val e = find(shelf, id) ?: return false
         if (isDone(e)) return false
         val now = System.currentTimeMillis()
-        val from = e.optInt("currentChapter")
-        e.put("currentChapter", from + 1)
+        val volumes = countsVolumes(e)
+        val from = position(e)
+        e.put(if (volumes) "currentVolume" else "currentChapter", from + 1)
         e.put("lastUpdated", now)
         if (e.isNull("startedAt")) e.put("startedAt", now)
         val status = e.optString("status")
         if (status == "planned" || status == "on-hold") e.put("status", "reading")
-        appendEvent(e, now, from, from + 1)
+        // History counts chapters, so volumes are not logged.
+        if (!volumes) appendEvent(e, now, from, from + 1)
         save(context, shelf)
         return true
     }

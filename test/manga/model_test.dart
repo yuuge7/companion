@@ -197,7 +197,7 @@ void main() {
       final lines = csv.split('\r\n');
       expect(lines[0], '﻿${csvColumns.join(',')}');
       const row =
-          '"Kaguya-sama: ""Love"", War",read,281,281,5,0,,,2025-03-09 21:04,2025-03-09 21:04,,';
+          '"Kaguya-sama: ""Love"", War",read,281,281,5,0,,,2025-03-09 21:04,2025-03-09 21:04,,,0,';
       expect(lines[1], row);
       expect(lines[2], startsWith('"\'=HYPERLINK(""x"")",reading,0,,'));
       expect(lines.last, '');

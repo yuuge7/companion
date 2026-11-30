@@ -42,7 +42,7 @@ void main() {
     expect(roundTrip.map((e) => e.toJson()), entries.map((e) => e.toJson()));
   });
 
-  test('Anime-Planet dates preserve unknown parts without inventing length or runtime', () {
+  test('Anime-Planet dates preserve unknown parts and only watched titles have a length', () {
     final entries = AnimeBackup.parse(bytes(fixture));
     expect(entries.first.startedDate, '2023-09');
     expect(entries.first.finishedDate, '');
@@ -52,11 +52,163 @@ void main() {
     expect(entries[3].finishedDate, '');
     for (final entry in entries) {
       expect(entry.animeFormat, AnimeFormat.unknown);
-      expect(entry.totalEpisodes, isNull);
+      expect(
+        entry.totalEpisodes,
+        entry.status == AnimeStatus.completed ? 26 : isNull,
+      );
       expect(entry.episodeMinutes, isNull);
       expect(entry.minutesSpent, isNull);
     }
   });
+
+  Map<String, dynamic> exported(List<Map<String, dynamic>> rows) => {
+    'export': {'type': 'anime', 'date': '2025-11-20 15:42+0000'},
+    'entries': rows,
+  };
+  final exportedAt = DateTime.utc(2025, 11, 20, 15, 42).millisecondsSinceEpoch;
+
+  test('Anime-Planet times are local and stale dates are dropped', () {
+    String local(DateTime utc) =>
+        utc.toLocal().toIso8601String().substring(0, 10);
+    Map<String, dynamic> row(String status, {int times = 0}) => {
+      'name': '$status $times',
+      'status': status,
+      'started': '2023-12-31 23:30:00+00',
+      'completed': '2024-02-29 00:30:00+00',
+      'rating': 4.5,
+      'times': times,
+      'eps': status.startsWith('want') ? 0 : 12,
+    };
+    final [watched, planned, dropped, again, quit] = AnimeBackup.parse(
+      bytes(
+        jsonEncode(
+          exported([
+            row('watched', times: 1),
+            row('want to watch', times: 1),
+            row('dropped'),
+            row('watching', times: 1),
+            row('dropped', times: 1),
+          ]),
+        ),
+      ),
+    );
+    final started = local(DateTime.utc(2023, 12, 31, 23, 30));
+    final completed = local(DateTime.utc(2024, 2, 29, 0, 30));
+    expect((watched.startedDate, watched.finishedDate), (started, completed));
+    expect((watched.currentEpisode, watched.totalEpisodes), (12, 12));
+    expect((planned.startedDate, planned.finishedDate), ('', ''));
+    expect((dropped.startedDate, dropped.finishedDate), (started, ''));
+    expect((again.finishedDate, again.totalEpisodes), (completed, null));
+    expect(quit.finishedDate, '');
+    expect(watched.updatedAt, exportedAt);
+
+    // An export made at exactly midnight still has a known time.
+    final atMidnight = exported([row('watched')])
+      ..['export'] = {'date': '2025-11-20 00:00+0000'};
+    expect(
+      AnimeBackup.parse(bytes(jsonEncode(atMidnight))).single.updatedAt,
+      DateTime.utc(2025, 11, 20).millisecondsSinceEpoch,
+    );
+
+    // An exact midnight is a calendar day; impossible days are refused.
+    final midnight = row('watched')..['started'] = '2024-03-01 00:00:00+00';
+    expect(
+      AnimeBackup.parse(bytes(jsonEncode(exported([midnight]))))
+          .single
+          .startedDate,
+      '2024-03-01',
+    );
+    final invalid = row('watched')..['started'] = '2024-02-30 10:00:00+00';
+    expect(
+      () => AnimeBackup.parse(bytes(jsonEncode(exported([invalid])))),
+      throwsFormatException,
+    );
+  });
+
+  test('Anime-Planet re-import completes untouched copies but keeps newer progress', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'companion-ap-repair-',
+    );
+    final library = AnimeLibrary(directory);
+    addTearDown(() async {
+      library.dispose();
+      await directory.delete(recursive: true);
+    });
+    final incoming = AnimeBackup.parse(
+      bytes(
+        jsonEncode(
+          exported([
+            for (final name in ['Untouched', 'Edited'])
+              {'name': name, 'status': 'watched', 'eps': 12, 'times': 1},
+            {'name': 'Ahead', 'status': 'watching', 'eps': 4, 'times': 0},
+          ]),
+        ),
+      ),
+    );
+    // How older versions saved the same list.
+    final importedAt = exportedAt + 1000;
+    for (final entry in incoming) {
+      await library.save(
+        AnimeEntry.fromJson(
+          entry.toJson()
+            ..['totalEpisodes'] = null
+            ..['addedAt'] = importedAt
+            ..['updatedAt'] = importedAt,
+        ),
+      );
+    }
+    await library.save(library.entries[2].withProgress(6));
+    await library.save(
+      AnimeEntry.fromJson(
+        library.entries[1].toJson()..['updatedAt'] = importedAt + 1,
+      ),
+    );
+    await library.importEntries(incoming, replace: false);
+    final [untouched, edited, ahead] = library.entries;
+    expect(untouched.totalEpisodes, 12);
+    expect(edited.totalEpisodes, isNull);
+    expect(ahead.currentEpisode, 6);
+    expect(untouched.updatedAt, importedAt);
+    expect(incoming.first.importUpdates(untouched), isFalse);
+  });
+
+  test(
+    'Anime-Planet repair clears stale dates but never replaces a rating',
+    () {
+      AnimeEntry parse(double rating) => AnimeBackup.parse(
+        bytes(
+          jsonEncode(
+            exported([
+              {
+                'name': 'Dropped',
+                'status': 'dropped',
+                'eps': 3,
+                'rating': rating,
+                'times': 0,
+                'started': '2024-01-01 12:00:00+00',
+                'completed': '2024-02-01 12:00:00+00',
+              },
+            ]),
+          ),
+        ),
+      ).single;
+      final incoming = parse(4);
+      final old = AnimeEntry.fromJson(
+        incoming.toJson()
+          ..['startedDate'] = '2024-01-01'
+          ..['finishedDate'] = '2024-02-01'
+          ..['addedAt'] = exportedAt + 1000
+          ..['updatedAt'] = exportedAt + 1000,
+      );
+      expect(incoming.importUpdates(old), isTrue);
+      final repaired = incoming.importOver(old);
+      expect(repaired.finishedDate, '');
+      expect(repaired.updatedAt, old.updatedAt);
+      expect(incoming.importUpdates(repaired), isFalse);
+      // A different export of the same list is not proof of the same data.
+      expect(parse(3).importUpdates(old), isFalse);
+    },
+  );
 
   test('Anime-Planet plain, BOM and gzip files produce stable IDs', () {
     final plain = AnimeBackup.parse(bytes(fixture));

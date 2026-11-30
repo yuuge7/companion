@@ -196,7 +196,7 @@ class AnimeLibrary extends ChangeNotifier {
             : merged.indexWhere((e) => e.id == previous.id);
         if (index < 0) {
           merged.add(entry);
-        } else if (entry.updatedAt > merged[index].updatedAt) {
+        } else if (entry.importUpdates(merged[index])) {
           merged[index] = entry.importOver(merged[index]);
         }
       }

@@ -94,6 +94,8 @@ int _now() => DateTime.now().millisecondsSinceEpoch;
 /// written as zeros ("2021-00-00"), an unknown date as all zeros.
 int? _parseDate(Object? raw) {
   if (raw is! String) return null;
+  final zoned = readZonedTimestamp(raw);
+  if (zoned != null) return zoned.millisecondsSinceEpoch;
   final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(raw.trim());
   if (m == null) return null;
   final y = int.parse(m.group(1)!);
@@ -107,12 +109,6 @@ int _toInt(Object? v) {
   if (v is int) return v;
   if (v is double) return v.round();
   if (v is String) return int.tryParse(v.trim()) ?? 0;
-  return 0;
-}
-
-double _toDouble(Object? v) {
-  if (v is num) return v.toDouble();
-  if (v is String) return double.tryParse(v.trim()) ?? 0;
   return 0;
 }
 
@@ -231,6 +227,7 @@ List<MangaEntry>? parseAnimePlanetJson(String raw) {
   if (list is! List) return null;
 
   final now = _now();
+  final exportedAt = animePlanetExportedAt(decoded);
   final out = <MangaEntry>[];
   for (final e in list.whereType<Map<String, dynamic>>()) {
     // Anime exports count episodes ("eps") instead of chapters.
@@ -238,7 +235,10 @@ List<MangaEntry>? parseAnimePlanetJson(String raw) {
     final title = (e['name'] as Object?)?.toString().trim() ?? '';
     if (title.isEmpty) continue;
 
-    final apStatus = (e['status'] as Object?)?.toString().toLowerCase() ?? '';
+    final apStatus = ((e['status'] as Object?)?.toString() ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll('’', "'");
     // "Won't read" is a list of things the user chose to never start.
     if (apStatus == "won't read") continue;
     final status = switch (apStatus) {
@@ -250,6 +250,7 @@ List<MangaEntry>? parseAnimePlanetJson(String raw) {
     };
 
     final ch = _toInt(e['ch']);
+    final vol = _toInt(e['vol']);
     // "times" counts every read-through, so the first is not a re-read.
     final times = _toInt(e['times']);
     final started = _parseDate(e['started']);
@@ -260,16 +261,23 @@ List<MangaEntry>? parseAnimePlanetJson(String raw) {
         title: title,
         currentChapter: ch < 0 ? 0 : ch,
         // No series length in the export; for a finished title the chapters
-        // read is the best guess.
+        // or volumes read are the best guess. Most finished titles only
+        // have volumes.
         totalChapters: status == ShelfStatus.read && ch > 0 ? ch : null,
+        currentVolume: vol < 0 ? 0 : vol,
+        totalVolumes: status == ShelfStatus.read && vol > 0 ? vol : null,
+        countsVolumes: ch <= 0 && vol > 0,
         status: status,
         // Anime-Planet rates 0–5 in half stars.
-        rating: _toDouble(e['rating']).round().clamp(0, 5),
+        rating: MangaEntry.halfStars(e['rating']),
         rereads: times > 1 ? times - 1 : 0,
         addedAt: started ?? now,
-        startedAt: started,
+        // Moving a title back to "want to read" leaves its old dates behind.
+        startedAt: status == ShelfStatus.planned ? null : started,
         finishedAt: status == ShelfStatus.read ? completed : null,
-        lastUpdated: _isClosed(status) && completed != null ? completed : now,
+        lastUpdated: _isClosed(status) && completed != null
+            ? completed
+            : exportedAt,
       ),
     );
   }

@@ -123,6 +123,8 @@ class MangaLibraryController extends LibraryController {
   List<LibraryMetric> get metrics => [
     LibraryMetric('Titles', '$totalCount'),
     LibraryMetric('Chapters read', '${state.totalChaptersRead}'),
+    if (state.totalVolumesRead > 0)
+      LibraryMetric('Volumes read', '${state.totalVolumesRead}'),
     LibraryMetric(
       'Average rating',
       state.averageRating == 0
@@ -198,13 +200,9 @@ class MangaLibraryController extends LibraryController {
     entries.sort(
       (a, b) => switch (query.sort) {
         'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        'progress' =>
-          (b.totalChapters == null ? -1.0 : b.currentChapter / b.totalChapters!)
-              .compareTo(
-                a.totalChapters == null
-                    ? -1.0
-                    : a.currentChapter / a.totalChapters!,
-              ),
+        'progress' => (b.total == null ? -1.0 : b.progress).compareTo(
+          a.total == null ? -1.0 : a.progress,
+        ),
         'rating' => b.rating.compareTo(a.rating),
         _ => b.lastUpdated.compareTo(a.lastUpdated),
       },
@@ -217,11 +215,8 @@ class MangaLibraryController extends LibraryController {
             subtitle: entry.status.label,
             updatedLabel: 'Last edited: ${editedLabel(entry.lastUpdated)}',
             coverUrl: entry.coverUrl,
-            progress:
-                '${entry.currentChapter} / ${entry.totalChapters ?? "?"} chapters',
-            fraction: entry.totalChapters == null
-                ? null
-                : entry.currentChapter / entry.totalChapters!,
+            progress: '${entry.position} / ${entry.total ?? "?"} ${entry.unit}',
+            fraction: entry.total == null ? null : entry.progress,
             rating: entry.rating.toDouble(),
             edit: (context) => _edit(context, entry),
             details: (context) => showLibraryDetails(
@@ -234,6 +229,11 @@ class MangaLibraryController extends LibraryController {
                   'Chapters',
                   '${entry.currentChapter} / ${entry.totalChapters ?? "?"}',
                 ),
+                if (entry.currentVolume > 0 || entry.totalVolumes != null)
+                  LibraryMetric(
+                    'Volumes',
+                    '${entry.currentVolume} / ${entry.totalVolumes ?? "?"}',
+                  ),
                 LibraryMetric('Rereads', '${entry.rereads}'),
                 LibraryMetric('Started', shortDate(entry.startedAt)),
                 LibraryMetric('Finished', shortDate(entry.finishedAt)),
@@ -247,16 +247,14 @@ class MangaLibraryController extends LibraryController {
                   )
                   .toList(),
             ),
-            stepUnit: 'ch',
-            stepName: 'chapters',
-            decrease: entry.currentChapter > 0
+            stepUnit: entry.shortUnit,
+            stepName: entry.unit,
+            decrease: entry.position > 0
                 ? (_) async {
                     await state.bumpChapter(entry.id, -1);
                   }
                 : null,
-            increase:
-                entry.totalChapters == null ||
-                    entry.currentChapter < entry.totalChapters!
+            increase: !entry.isDone
                 ? (_) async {
                     await state.bumpChapter(entry.id, 1);
                   }

@@ -34,12 +34,22 @@ class _ImportPreview extends StatelessWidget {
     required this.plan,
   });
 
-  String _chapterChange(MangaEntry next, Map<String, MangaEntry> shelf) {
+  String _progressChange(MangaEntry next, Map<String, MangaEntry> shelf) {
     final mine = shelf[next.id];
-    if (mine == null || mine.currentChapter == next.currentChapter) {
-      return 'ch ${next.currentChapter}';
+    if (mine != null &&
+        mine.unit == next.unit &&
+        mine.position != next.position) {
+      return '${next.shortUnit} ${mine.position} → ${next.position}';
     }
-    return 'ch ${mine.currentChapter} → ${next.currentChapter}';
+    if (mine != null && mine.unit == next.unit && mine.rating != next.rating) {
+      return 'rating ${mine.rating} → ${next.rating}';
+    }
+    if (mine != null &&
+        (mine.currentVolume != next.currentVolume ||
+            mine.totalVolumes != next.totalVolumes)) {
+      return 'vol ${mine.currentVolume} → ${next.currentVolume}';
+    }
+    return '${next.shortUnit} ${next.position}';
   }
 
   @override
@@ -66,14 +76,14 @@ class _ImportPreview extends StatelessWidget {
                 label: 'New',
                 items: [
                   for (final e in plan.added)
-                    (e.title, 'ch ${e.currentChapter}'),
+                    (e.title, '${e.shortUnit} ${e.position}'),
                 ],
               ),
               _Group(
                 label: 'Updated',
                 items: [
                   for (final e in plan.updated)
-                    (e.title, _chapterChange(e, byId)),
+                    (e.title, _progressChange(e, byId)),
                 ],
               ),
               _Group(

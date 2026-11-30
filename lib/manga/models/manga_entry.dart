@@ -79,8 +79,17 @@ class MangaEntry {
   final String readUrl;
   final int currentChapter;
   final int? totalChapters;
+
+  /// Volumes read, for titles followed by volume. Separate from the volumes
+  /// owned in [collection].
+  final int currentVolume;
+  final int? totalVolumes;
+
+  /// Whether progress is followed in volumes. Saved rather than worked out
+  /// from the numbers, so stepping back to 0 never switches the unit.
+  final bool countsVolumes;
   final ShelfStatus status;
-  final int rating; // 0..5
+  final num rating; // 0..5 in half stars
   /// Times the title was started over after finishing it.
   final int rereads;
   final int addedAt; // epoch ms
@@ -98,6 +107,9 @@ class MangaEntry {
     this.readUrl = '',
     this.currentChapter = 0,
     this.totalChapters,
+    this.currentVolume = 0,
+    this.totalVolumes,
+    this.countsVolumes = false,
     this.status = ShelfStatus.reading,
     this.rating = 0,
     this.rereads = 0,
@@ -108,14 +120,15 @@ class MangaEntry {
     List<ReadEvent> history = const [],
   }) : history = List.unmodifiable(history);
 
-  bool get isDone =>
-      totalChapters != null &&
-      totalChapters! > 0 &&
-      currentChapter >= totalChapters!;
+  int get position => countsVolumes ? currentVolume : currentChapter;
+  int? get total => countsVolumes ? totalVolumes : totalChapters;
+  String get unit => countsVolumes ? 'volumes' : 'chapters';
+  String get shortUnit => countsVolumes ? 'vol' : 'ch';
 
-  double get progress => (totalChapters == null || totalChapters! <= 0)
-      ? 0
-      : (currentChapter / totalChapters!).clamp(0.0, 1.0);
+  bool get isDone => total != null && total! > 0 && position >= total!;
+
+  double get progress =>
+      (total == null || total! <= 0) ? 0 : (position / total!).clamp(0.0, 1.0);
 
   MangaEntry copyWith({
     String? id,
@@ -125,8 +138,11 @@ class MangaEntry {
     String? readUrl,
     int? currentChapter,
     Object? totalChapters = _keep,
+    int? currentVolume,
+    Object? totalVolumes = _keep,
+    bool? countsVolumes,
     ShelfStatus? status,
-    int? rating,
+    num? rating,
     int? rereads,
     int? addedAt,
     int? lastUpdated,
@@ -144,6 +160,11 @@ class MangaEntry {
       totalChapters: identical(totalChapters, _keep)
           ? this.totalChapters
           : totalChapters as int?,
+      currentVolume: currentVolume ?? this.currentVolume,
+      totalVolumes: identical(totalVolumes, _keep)
+          ? this.totalVolumes
+          : totalVolumes as int?,
+      countsVolumes: countsVolumes ?? this.countsVolumes,
       status: status ?? this.status,
       rating: rating ?? this.rating,
       rereads: rereads ?? this.rereads,
@@ -174,6 +195,15 @@ class MangaEntry {
     );
   }
 
+  /// Moves to volume [to]. History counts chapters, so this is not logged.
+  MangaEntry recordVolume(int to, {required int now}) => to == currentVolume
+      ? this
+      : copyWith(
+          currentVolume: to,
+          lastUpdated: now,
+          startedAt: startedAt ?? (to > currentVolume ? now : null),
+        );
+
   /// Puts the title on another shelf, stamping start and finish dates.
   MangaEntry moveTo(ShelfStatus next, {required int now}) {
     if (next == status) return this;
@@ -185,10 +215,11 @@ class MangaEntry {
     );
   }
 
-  /// Starts a finished title over from chapter 0.
+  /// Starts a finished title over from the beginning.
   MangaEntry startReread({required int now}) => copyWith(
     status: ShelfStatus.reading,
     currentChapter: 0,
+    currentVolume: 0,
     rereads: rereads + 1,
     lastUpdated: now,
   );
@@ -261,6 +292,14 @@ class MangaEntry {
     return null;
   }
 
+  /// Nearest half star. Whole stars stay integers, as in older backups.
+  static num halfStars(Object? v) {
+    final value = v is num ? v : num.tryParse('$v');
+    if (value == null || !value.isFinite) return 0;
+    final halves = (value * 2).round().clamp(0, 10);
+    return halves.isEven ? halves ~/ 2 : halves / 2;
+  }
+
   /// Tolerant parse: site data may carry chapter counts as strings and
   /// omit rating/timestamps on old entries.
   factory MangaEntry.fromJson(Map<String, dynamic> json) {
@@ -275,8 +314,14 @@ class MangaEntry {
       readUrl: json['readUrl'] as String? ?? '',
       currentChapter: _asInt(json['currentChapter']),
       totalChapters: _asIntOrNull(json['totalChapters']),
+      currentVolume: max(0, _asInt(json['currentVolume'])),
+      totalVolumes: switch (_asIntOrNull(json['totalVolumes'])) {
+        final total? when total > 0 => total,
+        _ => null,
+      },
+      countsVolumes: json['countsVolumes'] == true,
       status: ShelfStatus.fromJson(json['status']),
-      rating: _asInt(json['rating']).clamp(0, 5),
+      rating: halfStars(json['rating']),
       rereads: max(0, _asInt(json['rereads'])),
       addedAt: _asInt(json['addedAt'], now),
       lastUpdated: _asInt(json['lastUpdated'], now),
@@ -296,6 +341,9 @@ class MangaEntry {
     'readUrl': readUrl,
     'currentChapter': currentChapter,
     'totalChapters': totalChapters,
+    if (currentVolume > 0) 'currentVolume': currentVolume,
+    if (totalVolumes != null) 'totalVolumes': totalVolumes,
+    if (countsVolumes) 'countsVolumes': true,
     'status': status.json,
     'rating': rating,
     'rereads': rereads,

@@ -111,7 +111,8 @@ class MangaReadingWidget : AppWidgetProvider() {
                 }
                 val id = e.optString("id")
                 val title = e.optString("title")
-                val current = e.optInt("currentChapter")
+                val current = MangaShelfStore.position(e)
+                val unit = if (MangaShelfStore.countsVolumes(e)) "volume" else "chapter"
                 val total = MangaShelfStore.total(e)
                 val done = MangaShelfStore.isDone(e)
 
@@ -123,7 +124,7 @@ class MangaReadingWidget : AppWidgetProvider() {
 
                 views.setViewVisibility(row.bump, if (done) View.GONE else View.VISIBLE)
                 views.setViewVisibility(row.done, if (done) View.VISIBLE else View.GONE)
-                views.setContentDescription(row.bump, "Log chapter ${current + 1} of $title")
+                views.setContentDescription(row.bump, "Log $unit ${current + 1} of $title")
                 views.setContentDescription(row.done, "Mark $title read")
                 views.setOnClickPendingIntent(
                     row.bump,

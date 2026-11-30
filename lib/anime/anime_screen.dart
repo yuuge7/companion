@@ -274,7 +274,7 @@ class AnimeImportPreview extends StatelessWidget {
       final old = e.importMatch(existing);
       if (old == null) {
         added++;
-      } else if (e.updatedAt > old.updatedAt) {
+      } else if (e.importUpdates(old)) {
         updated++;
       } else {
         kept++;
