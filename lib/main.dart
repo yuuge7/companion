@@ -3,6 +3,8 @@ import 'core/companion_backup.dart';
 import 'core/companion_backup_screen.dart';
 import 'core/companion_hub.dart';
 import 'core/automatic_backup.dart';
+import 'core/restore_recovery_screen.dart';
+import 'core/theme.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -45,24 +47,35 @@ void companionBackupMain() async {
   WidgetsFlutterBinding.ensureInitialized();
   AutomaticBackup.channel.setMethodCallHandler((call) async {
     if (call.method != 'prepare') throw MissingPluginException();
-    final dependencies = await CompanionDependencies.load();
-    final data = CompanionData(
-      books: dependencies.books,
-      settings: dependencies.settings,
-      mangaLibrary: dependencies.manga,
-      filmLibrary: dependencies.film,
-      anime: dependencies.anime,
-      preferences: dependencies.preferences,
-    );
+    final CompanionDependencies dependencies;
     try {
-      await AutomaticBackup.prepare(data, call.arguments as String);
-      return true;
+      dependencies = await CompanionDependencies.load();
+    } on InterruptedRestoreException catch (e) {
+      e.dependencies.dispose();
+      throw PlatformException(
+        code: 'backup_invalid',
+        message: 'A restore did not finish. Open Companion to recover your libraries.',
+      );
+    }
+    final data = dependencies.companionData();
+    try {
+      return await AutomaticBackup.prepareForNative(
+        data,
+        call.arguments as String,
+      );
     } finally {
       data.dispose();
       dependencies.dispose();
     }
   });
   await AutomaticBackup.channel.invokeMethod<void>('ready');
+}
+
+/// A restore was interrupted and could not be recovered. The libraries are
+/// loaded, but may be a mix of old and new data.
+class InterruptedRestoreException implements Exception {
+  const InterruptedRestoreException(this.dependencies);
+  final CompanionDependencies dependencies;
 }
 
 class CompanionDependencies {
@@ -91,8 +104,9 @@ class CompanionDependencies {
     final books = LibraryModel(storage: bookStorage);
     final settings = ThemeNotifier(storage: bookStorage);
     final anime = AnimeLibrary(Directory('${support.path}/anime'));
+    final mangaStore = MangaStore(preferences);
     final mangaState = manga_state.AppState(
-      MangaStore(preferences),
+      mangaStore,
       onSaved: () => unawaited(refreshHomeWidget()),
     );
     final filmStore = await ShelfStore.open(
@@ -108,20 +122,14 @@ class CompanionDependencies {
         Diagnostics.record(error, stack, source: 'film migration');
       }
     }
-    final companion = CompanionData(
-      books: books,
-      settings: settings,
-      mangaLibrary: mangaState,
-      filmLibrary: filmState,
-      anime: anime,
-      preferences: preferences,
-    );
-    try {
-      await CompanionBackup(companion).recoverInterruptedRestore();
-    } finally {
-      companion.dispose();
+    if (mangaStore.repairedIds) {
+      try {
+        await mangaStore.save(mangaState.entries);
+      } catch (error, stack) {
+        Diagnostics.record(error, stack, source: 'manga id repair');
+      }
     }
-    return CompanionDependencies(
+    final dependencies = CompanionDependencies(
       books: books,
       settings: settings,
       manga: mangaState,
@@ -129,7 +137,26 @@ class CompanionDependencies {
       anime: anime,
       preferences: preferences,
     );
+    final companion = dependencies.companionData();
+    try {
+      await CompanionBackup(companion).recoverInterruptedRestore();
+    } catch (error, stack) {
+      Diagnostics.record(error, stack, source: 'interrupted restore');
+      throw InterruptedRestoreException(dependencies);
+    } finally {
+      companion.dispose();
+    }
+    return dependencies;
   }
+
+  CompanionData companionData() => CompanionData(
+    books: books,
+    settings: settings,
+    mangaLibrary: manga,
+    filmLibrary: film,
+    anime: anime,
+    preferences: preferences,
+  );
 
   void dispose() {
     books.dispose();
@@ -141,55 +168,85 @@ class CompanionDependencies {
 }
 
 class CompanionStartup extends StatefulWidget {
-  const CompanionStartup({super.key});
+  const CompanionStartup({super.key, this.load = CompanionDependencies.load});
+  final Future<CompanionDependencies> Function() load;
   @override
   State<CompanionStartup> createState() => _CompanionStartupState();
 }
 
 class _CompanionStartupState extends State<CompanionStartup> {
-  late Future<CompanionDependencies> _load = CompanionDependencies.load();
+  late Future<CompanionDependencies> _load = widget.load();
   CompanionDependencies? _dependencies;
+  CompanionData? _recovery;
   @override
   void dispose() {
+    _recovery?.dispose();
     _dependencies?.dispose();
     super.dispose();
+  }
+
+  void _retry() => setState(() {
+    _recovery?.dispose();
+    _recovery = null;
+    _dependencies?.dispose();
+    _dependencies = null;
+    _load = widget.load();
+  });
+
+  Widget _recoveryScreen(CompanionDependencies dependencies) {
+    _dependencies = dependencies;
+    _recovery ??= dependencies.companionData();
+    return RestoreRecoveryScreen(
+      backup: CompanionBackup(_recovery!),
+      onRetry: _retry,
+      onOpen: () => setState(() {
+        _recovery?.dispose();
+        _recovery = null;
+        _load = Future.value(dependencies);
+      }),
+    );
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<CompanionDependencies>(
     future: _load,
     builder: (context, snapshot) {
-      if (snapshot.hasData) {
+      // A retry keeps the old error until it finishes, so check for that first.
+      final done = snapshot.connectionState == ConnectionState.done;
+      if (done && snapshot.hasData) {
         _dependencies = snapshot.data;
         return CompanionApp(dependencies: snapshot.data!);
       }
+      final error = done ? snapshot.error : null;
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         title: 'Companion',
-        home: Scaffold(
-          body: Center(
-            child: snapshot.hasError
-                ? Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Companion could not open its local storage.',
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: () => setState(
-                            () => _load = CompanionDependencies.load(),
+        theme: buildCompanionTheme(Brightness.light),
+        darkTheme: buildCompanionTheme(Brightness.dark),
+        home: error is InterruptedRestoreException
+            ? _recoveryScreen(error.dependencies)
+            : Scaffold(
+                body: Center(
+                  child: error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Companion could not open its local storage.',
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton(
+                                onPressed: _retry,
+                                child: const Text('Try again'),
+                              ),
+                            ],
                           ),
-                          child: const Text('Try again'),
-                        ),
-                      ],
-                    ),
-                  )
-                : const CircularProgressIndicator(),
-          ),
-        ),
+                        )
+                      : const CircularProgressIndicator(),
+                ),
+              ),
       );
     },
   );
@@ -234,14 +291,7 @@ class _CompanionShellState extends State<CompanionShell> {
   @override
   void initState() {
     super.initState();
-    _companion = CompanionData(
-      books: deps.books,
-      settings: deps.settings,
-      mangaLibrary: deps.manga,
-      filmLibrary: deps.film,
-      anime: deps.anime,
-      preferences: deps.preferences,
-    );
+    _companion = deps.companionData();
     AutomaticBackup.attach(_companion);
     _libraries = [
       BookLibraryController(deps.books, deps.settings),
@@ -267,15 +317,45 @@ class _CompanionShellState extends State<CompanionShell> {
 
   Future<void> _initialMode() async {
     try {
-      _openMode(await _navigation.invokeMethod<String>('initialMode'));
+      // At launch, only a widget's own book page can be open. Keep it.
+      _openMode(
+        await _navigation.invokeMethod<String>('initialMode'),
+        closePages: false,
+      );
     } on MissingPluginException {
       /* Unit tests and desktop. */
     }
   }
 
-  void _openMode(String? name) {
+  void _openMode(String? name, {bool closePages = true}) {
     final index = CompanionMode.values.indexWhere((mode) => mode.name == name);
-    if (mounted && index >= 0) _select(index);
+    if (!mounted || index < 0) return;
+    final reached = !closePages || _closePages();
+    _select(index);
+    if (!reached) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Save or close this page to open ${CompanionMode.values[index].label}.',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Closes Settings and other pages above the libraries. Stops at an editor,
+  /// a dialog or a page that refuses to close, so nothing typed or running is
+  /// lost.
+  bool _closePages() {
+    var reached = false;
+    Navigator.of(context).popUntil((route) {
+      reached = route.isFirst;
+      return reached ||
+          isLibraryEditor(route) ||
+          route is PopupRoute ||
+          route.popDisposition == RoutePopDisposition.doNotPop;
+    });
+    return reached;
   }
 
   void _select(int index) {
@@ -437,7 +517,12 @@ class _CompanionShellState extends State<CompanionShell> {
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 900) {
+        // Count the space kept clear for system bars at the sides, so they do
+        // not switch a landscape phone to the bottom bar.
+        final view = View.of(context);
+        final sides =
+            (view.padding.left + view.padding.right) / view.devicePixelRatio;
+        if (constraints.maxWidth + sides >= 900) {
           return Scaffold(
             body: Row(
               children: [
@@ -445,6 +530,7 @@ class _CompanionShellState extends State<CompanionShell> {
                   selectedIndex: _index,
                   onDestinationSelected: _select,
                   labelType: NavigationRailLabelType.all,
+                  scrollable: true,
                   destinations: List.generate(
                     5,
                     (i) => NavigationRailDestination(

@@ -277,6 +277,25 @@ class MangaEntry {
     return MangaEntry(id: newId(), title: '', addedAt: now, lastUpdated: now);
   }
 
+  /// Gives later entries that reuse an id one of their own. The same list
+  /// always gets the same ids, so reloading it changes nothing.
+  static List<MangaEntry> withUniqueIds(List<MangaEntry> entries) {
+    final taken = entries.map((e) => e.id).toSet();
+    if (taken.length == entries.length) return entries;
+    String free(String id) {
+      var n = 2;
+      while (!taken.add('$id-$n')) {
+        n++;
+      }
+      return '$id-$n';
+    }
+
+    final seen = <String>{};
+    return [
+      for (final e in entries) seen.add(e.id) ? e : e.copyWith(id: free(e.id)),
+    ];
+  }
+
   static int _asInt(Object? v, [int fallback = 0]) {
     if (v is int) return v;
     if (v is double) return v.round();
@@ -312,7 +331,7 @@ class MangaEntry {
       title: json['title'] as String? ?? '',
       coverUrl: json['coverUrl'] as String? ?? '',
       readUrl: json['readUrl'] as String? ?? '',
-      currentChapter: _asInt(json['currentChapter']),
+      currentChapter: max(0, _asInt(json['currentChapter'])),
       totalChapters: _asIntOrNull(json['totalChapters']),
       currentVolume: max(0, _asInt(json['currentVolume'])),
       totalVolumes: switch (_asIntOrNull(json['totalVolumes'])) {

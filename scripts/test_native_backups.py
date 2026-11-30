@@ -34,8 +34,18 @@ def verify_archive(raw):
         assert json.loads(archive.read("manga.json"))[0]["currentChapter"] == 7
         assert json.loads(archive.read("film.json"))["entries"][0]["title"] == "Native backup film"
         assert json.loads(archive.read("anime.json"))["library"]["entries"][0]["currentEpisode"] == 3
+        # Version 2 stores each cover once, named by its checksum, outside the
+        # book library and its snapshots.
+        assert manifest["schemaVersion"] == 2
+        covers = {name for name in archive.namelist() if name.startswith("book-covers/")}
         with zipfile.ZipFile(io.BytesIO(archive.read("books.bcbackup"))) as books:
-            assert any(name.startswith("covers/") for name in books.namelist())
+            assert not any(name.startswith("covers/") for name in books.namelist())
+            files = json.loads(books.read("manifest.json"))["files"]
+        used = {f"book-covers/{digest}.jpg" for name, digest in files.items()
+                if name.startswith("covers/")}
+        assert used and used <= covers
+        for name in covers:
+            assert name == f"book-covers/{hashlib.sha256(archive.read(name)).hexdigest()}.jpg"
 
 
 def main():

@@ -52,17 +52,31 @@ class CompanionFrame extends StatelessWidget {
                 : base;
           }
 
-          return MaterialApp(
-            navigatorKey: navigator,
-            title: 'Companion',
-            debugShowCheckedModeBanner: false,
-            themeMode: preferences.mode,
-            theme: theme(false),
-            darkTheme: theme(true),
-            localizationsDelegates: [_WeekDelegate(preferences.firstDayOfWeek)],
-            home: home ?? const HomeScreen(),
-            builder: (context, child) =>
-                _LockGate(child: _SaveBanner(child: child ?? const SizedBox())),
+          return _BackGuard(
+            child: MaterialApp(
+              navigatorKey: navigator,
+              title: 'Companion',
+              debugShowCheckedModeBanner: false,
+              themeMode: preferences.mode,
+              theme: theme(false),
+              darkTheme: theme(true),
+              localizationsDelegates: [
+                _WeekDelegate(preferences.firstDayOfWeek),
+              ],
+              home: home ?? const HomeScreen(),
+              builder: (context, child) => ColoredBox(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                // In landscape, the navigation bar or a camera cutout can cover
+                // buttons at the sides. Screens handle the top and bottom.
+                child: SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: _LockGate(
+                    child: _SaveBanner(child: child ?? const SizedBox()),
+                  ),
+                ),
+              ),
+            ),
           );
         },
       ),
@@ -120,6 +134,45 @@ class _SaveBanner extends StatelessWidget {
   }
 }
 
+/// Sits above the app so it hears Back before any navigator does. While the
+/// library is locked, Back must not close the screens hidden behind the lock.
+class _BackGuard extends StatefulWidget {
+  const _BackGuard({required this.child});
+  final Widget child;
+  @override
+  State<_BackGuard> createState() => _BackGuardState();
+}
+
+class _BackGuardState extends State<_BackGuard> with WidgetsBindingObserver {
+  bool locked = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    if (!locked) return false;
+    try {
+      // Leave the app without closing it, so unsaved edits are still there.
+      await LibraryModel.platform.invokeMethod<bool>('leaveApp');
+    } catch (_) {
+      /* Stay on the lock screen. */
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _LockGate extends StatefulWidget {
   const _LockGate({required this.child});
   final Widget child;
@@ -128,8 +181,10 @@ class _LockGate extends StatefulWidget {
 }
 
 class _LockGateState extends State<_LockGate> with WidgetsBindingObserver {
-  bool _unlocked = false, _authenticating = false;
+  bool _unlocked = false, _authenticating = false, _unlockFailed = false;
+  AuthProblem? _problem;
   String? _widgetBook;
+  late final _guard = context.findAncestorStateOfType<_BackGuardState>();
   @override
   void initState() {
     super.initState();
@@ -180,18 +235,30 @@ class _LockGateState extends State<_LockGate> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused &&
         !_authenticating &&
         context.read<ThemeNotifier>().appLock) {
-      setState(() => _unlocked = false);
+      // Take effect now; the next frame may only be drawn after input arrives.
+      _guard?.locked = true;
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() {
+        _unlocked = false;
+        _unlockFailed = false;
+      });
       unawaited(context.read<LibraryModel>().refreshWidget(private: true));
     }
   }
 
   Future<void> _unlock() async {
-    setState(() => _authenticating = true);
-    final ok = await context.read<ThemeNotifier>().authenticate();
+    final settings = context.read<ThemeNotifier>();
+    setState(() {
+      _authenticating = true;
+      _unlockFailed = false;
+    });
+    final ok = await settings.authenticate();
     if (!mounted) return;
     setState(() {
       _authenticating = false;
       _unlocked = ok;
+      _unlockFailed = !ok;
+      _problem = settings.authProblem;
     });
     if (ok) _openPending();
   }
@@ -205,21 +272,41 @@ class _LockGateState extends State<_LockGate> with WidgetsBindingObserver {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final locked = p.appLock && !_unlocked;
+    _guard?.locked = locked;
     final lockScreen = Scaffold(
       body: SafeArea(
         child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.lock_outline, size: 40),
-              const SizedBox(height: 16),
-              const Text('Your library is locked'),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _authenticating ? null : _unlock,
-                child: const Text('Unlock library'),
-              ),
-            ],
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.lock_outline, size: 40),
+                const SizedBox(height: 16),
+                const Text('Your library is locked'),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _authenticating ? null : _unlock,
+                  child: const Text('Unlock library'),
+                ),
+                if (_unlockFailed) ...[
+                  const SizedBox(height: 16),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _problem?.message ??
+                          'Your library is still locked. Try again.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  if (_problem == AuthProblem.noDeviceLock)
+                    TextButton(
+                      onPressed: p.openSecuritySettings,
+                      child: const Text('Open security settings'),
+                    ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -231,7 +318,12 @@ class _LockGateState extends State<_LockGate> with WidgetsBindingObserver {
     }
     return Stack(
       children: [
-        Offstage(offstage: locked, child: widget.child),
+        // Offstage hides and blocks touch. Keyboards follow focus, so the
+        // hidden screens must not be able to hold it either.
+        Offstage(
+          offstage: locked,
+          child: ExcludeFocus(excluding: locked, child: widget.child),
+        ),
         if (locked) lockScreen,
       ],
     );

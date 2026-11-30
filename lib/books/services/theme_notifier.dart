@@ -5,6 +5,19 @@ import 'package:local_auth/local_auth.dart';
 import '../models/reading_session.dart';
 import 'storage_service.dart';
 
+/// Why the last [ThemeNotifier.authenticate] failed, when it is known.
+enum AuthProblem {
+  noDeviceLock(
+    'This phone has no screen lock. Set a PIN, pattern, password or biometrics in Android settings, then try again.',
+  ),
+  unavailable(
+    'Android could not check your screen lock. Try again in a moment.',
+  );
+
+  const AuthProblem(this.message);
+  final String message;
+}
+
 class ThemeNotifier extends ChangeNotifier {
   ThemeNotifier({StorageService? storage})
     : storage = storage ?? StorageService();
@@ -19,6 +32,7 @@ class ThemeNotifier extends ChangeNotifier {
   int firstDayOfWeek = 1, goalYear = DateTime.now().year, goalTarget = 12;
   String goalUnit = 'books';
   String? error;
+  AuthProblem? authProblem;
   Future<void> _queue = Future.value();
   Future<void> settle() => _queue;
   Future<void> load() async {
@@ -33,7 +47,9 @@ class ThemeNotifier extends ChangeNotifier {
       final p = await storage.loadSettings();
       mode = ThemeMode.values.byName(p['theme'] as String? ?? 'system');
       securePreview = p['securePreview'] == true;
-      appLock = p['appLock'] == true;
+      // Without a saved value, keep Android's copy so the lock never turns
+      // itself off.
+      if (p['appLock'] case final bool saved) appLock = saved;
       dynamicColor = p['dynamicColor'] == true;
       autoSnapshots = p['autoSnapshots'] != false;
       defaultPrecision = DatePrecision.values.byName(
@@ -95,13 +111,34 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   Future<bool> authenticate() async {
+    authProblem = null;
     try {
       return await LocalAuthentication().authenticate(
         localizedReason: 'Unlock Companion',
         persistAcrossBackgrounding: true,
       );
+    } on LocalAuthException catch (e) {
+      authProblem = switch (e.code) {
+        LocalAuthExceptionCode.noCredentialsSet ||
+        LocalAuthExceptionCode.noBiometricsEnrolled ||
+        LocalAuthExceptionCode.noBiometricHardware => AuthProblem.noDeviceLock,
+        LocalAuthExceptionCode.userCanceled ||
+        LocalAuthExceptionCode.systemCanceled ||
+        LocalAuthExceptionCode.timeout => null,
+        _ => AuthProblem.unavailable,
+      };
     } catch (_) {
-      return false;
+      authProblem = AuthProblem.unavailable;
+    }
+    return false;
+  }
+
+  Future<void> openSecuritySettings() async {
+    try {
+      await const MethodChannel('book_companion/device')
+          .invokeMethod<void>('openSecuritySettings');
+    } catch (_) {
+      /* The message already says where to go. */
     }
   }
 

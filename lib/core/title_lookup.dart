@@ -36,15 +36,32 @@ class TitleMetadata {
   String get sourceName => id.startsWith('kitsu:') ? 'Kitsu' : catalog.source;
 }
 
+/// Remembers a Jikan outage, so every search does not have to wait for it.
+class CatalogStatus {
+  static final shared = CatalogStatus();
+  static const retryAfter = Duration(minutes: 10);
+  DateTime? _jikanFailedAt;
+  bool get skipJikan =>
+      _jikanFailedAt != null &&
+      DateTime.now().difference(_jikanFailedAt!).abs() < retryAfter;
+  void jikanFailed() => _jikanFailedAt = DateTime.now();
+  void tryJikanAgain() => _jikanFailedAt = null;
+}
+
 class TitleLookup {
-  TitleLookup({this.fetch});
+  TitleLookup({this.fetch, CatalogStatus? status})
+    : _status =
+          status ?? (fetch == null ? CatalogStatus.shared : CatalogStatus());
   final Future<Uint8List> Function(Uri)? fetch;
+  final CatalogStatus _status;
   final _cache = <String, dynamic>{};
   DateTime? _lastRequest;
-  bool _preferKitsu = false;
   static const maxBytes = 4 * 1024 * 1024;
 
-  Future<dynamic> _json(Uri uri) async {
+  Future<dynamic> _json(
+    Uri uri, {
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
     final key = uri.toString();
     if (_cache.containsKey(key)) return _cache[key];
     // Respect Jikan's burst limit, including an immediate result selection.
@@ -80,7 +97,7 @@ class TitleLookup {
           result.add(chunk);
         }
         return result.takeBytes();
-      })().timeout(const Duration(seconds: 12));
+      })().timeout(timeout);
       if (bytes.length > maxBytes) {
         throw const FormatException('The catalog response was too large.');
       }
@@ -144,13 +161,22 @@ class TitleLookup {
             .toList();
       case TitleCatalog.manga:
       case TitleCatalog.anime:
-        if (_preferKitsu) return _searchKitsu(catalog, text);
+        if (_status.skipJikan) {
+          try {
+            return await _searchKitsu(catalog, text);
+          } on FormatException {
+            _status.tryJikanAgain();
+            rethrow;
+          }
+        }
         try {
+          // Kitsu can answer too, so do not wait long for a slow Jikan.
           final response = await _json(
             Uri.https('api.jikan.moe', '/v4/${catalog.name}', {
               'q': text,
               'limit': '12',
             }),
+            timeout: const Duration(seconds: 5),
           );
           return (response['data'] as List? ?? [])
               .whereType<Map>()
@@ -158,8 +184,10 @@ class TitleLookup {
               .where((e) => e.title.isNotEmpty && e.id.isNotEmpty)
               .toList();
         } on FormatException {
-          _preferKitsu = true;
-          return _searchKitsu(catalog, text);
+          // If Kitsu fails too, the phone is probably offline: not an outage.
+          final results = await _searchKitsu(catalog, text);
+          _status.jikanFailed();
+          return results;
         }
     }
   }

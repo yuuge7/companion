@@ -1,13 +1,19 @@
 <resources>
-    <string name="manga_widget_label">Reading</string>
     <string name="manga_widget_header">Reading</string>
     <string name="manga_widget_description">Titles you are reading. Tap + to log a chapter without opening the app.</string>
     <string name="manga_widget_empty">Nothing in progress. Tap to open Manga Companion.</string>
-
-    <color name="manga_ic_launcher_background">#F97316</color>
-    <!-- Matches AppTokens.light.ground so the launch window does not flash a
-         colour the app never uses. -->
-    <color name="manga_ground">#E5EAE8</color>
+    <string name="manga_widget_bump" translatable="false">+</string>
+    <string name="manga_widget_done" translatable="false">✓</string>
+    <!-- Sample rows in the widget picker. -->
+    <string name="manga_widget_preview_count" translatable="false">3</string>
+    <string name="manga_widget_preview_title_1" translatable="false">Berserk</string>
+    <string name="manga_widget_preview_chapter_1" translatable="false">364</string>
+    <string name="manga_widget_preview_ongoing" translatable="false">/ —</string>
+    <string name="manga_widget_preview_title_2" translatable="false">Vagabond</string>
+    <string name="manga_widget_preview_chapter_2" translatable="false">327</string>
+    <string name="manga_widget_preview_title_3" translatable="false">Monster</string>
+    <string name="manga_widget_preview_chapter_3" translatable="false">162</string>
+    <string name="manga_widget_preview_total_3" translatable="false">/ 162</string>
 
     <!-- Home screen widget, from AppTokens.light. Brass (accent) only on the
          chapter numeral, as in the app. -->

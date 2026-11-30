@@ -16,13 +16,9 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
-    // file_picker 8 retains its API but declares compileSdk 34. Its current
-    // Android lifecycle dependency requires 36+, so match the app's SDK.
-    afterEvaluate {
-        extensions.findByType<com.android.build.gradle.BaseExtension>()?.let { android ->
-            android.compileSdkVersion(37)
-        }
-    }
+    // Flutter gives plugins their settings while :app is evaluated. Without
+    // this, plugins that sort before "app" are configured too early.
+    project.evaluationDependsOn(":app")
 }
 
 tasks.register<Delete>("clean") {

@@ -7,14 +7,37 @@ import 'backup_type.dart';
 import 'design.dart';
 import 'widgets/star_rating.dart';
 
+final _editorRoutes = Expando<bool>();
+
+/// Whether [route] shows an editor, which may hold unsaved changes.
+bool isLibraryEditor(Route<dynamic> route) => _editorRoutes[route] ?? false;
+
+/// [context] must be inside the editor's own route.
 PreferredSizeWidget libraryEditorBar(
   BuildContext context,
   String title,
   VoidCallback? save,
-) => AppBar(
-  title: Text(title),
-  actions: [TextButton(onPressed: save, child: const Text('Save'))],
-);
+) {
+  final route = ModalRoute.of(context);
+  if (route != null) _editorRoutes[route] = true;
+  return AppBar(
+    title: Text(title),
+    actions: [TextButton(onPressed: save, child: const Text('Save'))],
+  );
+}
+
+/// Checks every field, then scrolls to the first problem. All fields must be
+/// built, so use a Column in a scroll view rather than a ListView.
+bool validateLibraryForm(GlobalKey<FormState> form) {
+  final invalid = form.currentState!.validateGranularly();
+  if (invalid.isEmpty) return true;
+  Scrollable.ensureVisible(
+    invalid.first.context,
+    alignment: .2,
+    duration: const Duration(milliseconds: 200),
+  );
+  return false;
+}
 
 class LibraryChoice {
   const LibraryChoice(this.id, this.label);
@@ -223,6 +246,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
       final rows = library.rows(_query);
+      if (_selected.isNotEmpty) {
+        // Bulk actions only ever affect titles that are still listed.
+        _selected.retainAll(rows.map((row) => row.id).toSet());
+      }
       final working = _working || library.saving;
       return Scaffold(
         appBar: AppBar(
@@ -557,26 +584,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
   );
 }
 
+/// Whole stars save with one tap. With [halfStars], a second tap on a star
+/// picks half of it, so the choice is saved with a button.
 Future<void> showLibraryRating(
   BuildContext context,
   num value,
-  Future<void> Function(int) save,
-) async {
-  final next = await showDialog<int>(
+  Future<void> Function(num) save, {
+  bool halfStars = false,
+}) async {
+  var rating = value;
+  final next = await showDialog<num>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Rating'),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      content: SharedStarRating(
-        value: value,
-        onChanged: (rating) => Navigator.pop(ctx, rating),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(
+        title: const Text('Rating'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SharedStarRating(
+              value: rating,
+              halfStars: halfStars,
+              onChanged: halfStars
+                  ? (next) => setDialogState(() => rating = next)
+                  : (next) => Navigator.pop(ctx, next),
+            ),
+            if (halfStars) const Text(SharedStarRating.halfStarHint),
+          ],
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          if (halfStars)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, rating),
+              child: const Text('Save rating'),
+            ),
+        ],
+      ),
     ),
   );
   if (next != null) await save(next);

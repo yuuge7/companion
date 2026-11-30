@@ -24,12 +24,17 @@ class CompanionBackupPreview {
     required this.preferences,
     required this.createdAt,
     required this.bookSnapshots,
+    this.covers = const {},
   });
   final ImportData books;
   final List<MangaEntry> mangaEntries;
   final Map<String, dynamic> filmState, animeState, settings, preferences;
   final DateTime createdAt;
   final Map<String, Uint8List> bookSnapshots;
+
+  /// Covers by checksum, shared by the book library and its snapshots. Empty
+  /// for schema 1, where each archive has its own copies.
+  final Map<String, Uint8List> covers;
   Map<String, int> get counts => {
     'Books': books.books.length,
     'Manga': mangaEntries.length,
@@ -42,6 +47,10 @@ class CompanionBackup {
   CompanionBackup(this.data);
   final CompanionData data;
   static const maxBytes = 150 * 1024 * 1024;
+  static const _maxFiles = 20000;
+  static const _tooLarge = FormatException(
+    'Complete backup exceeds 150 MB. Export individual libraries instead.',
+  );
   static const _names = {
     'books.bcbackup',
     'manga.json',
@@ -51,12 +60,24 @@ class CompanionBackup {
     'preferences.json',
   };
   static final _snapshotName = RegExp(r'^book-snapshots/[0-9-]+\.bcbackup$');
+  static final _coverName = RegExp(r'^book-covers/([a-f0-9]{64})\.jpg$');
   Future<File> get _recovery =>
       data.books.storage.file('companion-before-restore.companion');
   Future<File> get _journal =>
       data.books.storage.file('companion-restore-pending.json');
+  // The libraries as an interrupted restore left them, while recovering.
+  Future<File> get _beforeRecovery =>
+      data.books.storage.file('companion-before-recovery.companion');
   Future<bool> hasRecovery() async => (await _recovery).exists();
   Future<Uint8List> recoveryBytes() async => (await _recovery).readAsBytes();
+
+  /// Creates a backup and checks that it can be restored. Use this for every
+  /// backup that leaves the app.
+  Future<Uint8List> createVerified() async {
+    final bytes = await create();
+    decode(bytes);
+    return bytes;
+  }
 
   Future<Uint8List> create({bool recoveryCopy = false}) async {
     await Future.wait([
@@ -90,11 +111,22 @@ class CompanionBackup {
         }),
       ),
     };
-    files['books.bcbackup'] = await data.books.storage.backupBytes(books);
-    var totalSize = files.values.fold<int>(
-      0,
-      (sum, bytes) => sum + bytes.length,
+    // Snapshots mostly repeat the library's covers, so each cover is stored once.
+    final storage = data.books.storage;
+    final covers = <String, Uint8List>{};
+    void checkSize() {
+      final size = [
+        ...files.values,
+        ...covers.values,
+      ].fold<int>(0, (sum, bytes) => sum + bytes.length);
+      if (size > maxBytes) throw _tooLarge;
+    }
+
+    files['books.bcbackup'] = storage.detachCovers(
+      await storage.backupBytes(books),
+      covers,
     );
+    checkSize();
     for (final snapshot in (await data.books.storage.snapshots()).take(10)) {
       final name = 'book-snapshots/${p.basename(snapshot.path)}';
       if (!_snapshotName.hasMatch(name)) {
@@ -102,27 +134,41 @@ class CompanionBackup {
           'An unreadable snapshot name prevents a complete backup.',
         );
       }
-      totalSize += await snapshot.length();
-      if (totalSize > maxBytes) {
-        throw const FormatException(
-          'Complete backup exceeds 150 MB. Export individual libraries instead.',
+      if (await snapshot.length() > StorageService.maxImportBytes) continue;
+      try {
+        // Its covers only count once the whole snapshot is known to be good.
+        final candidate = {...covers};
+        final detached = storage.detachCovers(
+          await snapshot.readAsBytes(),
+          candidate,
         );
+        storage.decodeBackup(detached, sharedCovers: candidate);
+        files[name] = detached;
+        covers.addAll(candidate);
+      } catch (_) {
+        // A damaged snapshot cannot be restored. Leave it on the device rather
+        // than letting it block a backup of all four libraries.
+        continue;
       }
-      files[name] = await snapshot.readAsBytes();
+      checkSize();
+      // Keep the screen responsive between large snapshots.
+      await Future<void>.delayed(Duration.zero);
+    }
+    for (final cover in covers.entries) {
+      files['book-covers/${cover.key}.jpg'] = cover.value;
     }
     final archive = Archive();
-    if (files.values.fold<int>(0, (sum, b) => sum + b.length) > maxBytes) {
-      throw const FormatException(
-        'Complete backup exceeds 150 MB. Export individual libraries instead.',
-      );
-    }
     for (final file in files.entries) {
-      archive.addFile(ArchiveFile(file.key, file.value.length, file.value));
+      archive.addFile(
+        _coverName.hasMatch(file.key)
+            ? ArchiveFile.noCompress(file.key, file.value.length, file.value)
+            : ArchiveFile(file.key, file.value.length, file.value),
+      );
     }
     final manifest = utf8.encode(
       jsonEncode({
         'app': 'Companion',
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
         'files': {
           for (final file in files.entries)
@@ -143,7 +189,7 @@ class CompanionBackup {
       final archive = decoder.decodeBytes(bytes);
       final headers = decoder.directory.fileHeaders;
       if (headers.length < _names.length + 1 ||
-          headers.length > _names.length + 11 ||
+          headers.length > _maxFiles ||
           headers.map((e) => e.filename).toSet().length != headers.length) {
         throw const FormatException('Incomplete backup or duplicate files.');
       }
@@ -156,16 +202,22 @@ class CompanionBackup {
             size > maxBytes ||
             (!_names.contains(file.name) &&
                 file.name != 'manifest.json' &&
+                !_coverName.hasMatch(file.name) &&
                 !_snapshotName.hasMatch(file.name))) {
           throw const FormatException('Unsafe or oversized backup.');
         }
         files[file.name] = file.content;
       }
       final manifest = jsonDecode(utf8.decode(files['manifest.json']!)) as Map;
-      if (manifest['app'] != 'Companion' || manifest['schemaVersion'] != 1) {
+      final schema = manifest['schemaVersion'];
+      if (manifest['app'] != 'Companion' || (schema != 1 && schema != 2)) {
         throw const FormatException(
           'Choose a complete Companion backup (.companion).',
         );
+      }
+      if (files.keys.where(_snapshotName.hasMatch).length > 10 ||
+          (schema == 1 && files.keys.any(_coverName.hasMatch))) {
+        throw const FormatException('Unexpected files in this backup.');
       }
       final hashes = manifest['files'] as Map;
       if (hashes.length != files.length - 1 ||
@@ -180,21 +232,36 @@ class CompanionBackup {
           );
         }
       }
+      final covers = <String, Uint8List>{};
+      for (final file in files.entries) {
+        final hash = _coverName.firstMatch(file.key)?[1];
+        if (hash == null) continue;
+        // The content was checked above; its name must match it too.
+        if (hashes[file.key] != hash) {
+          throw const FormatException('A backup cover has the wrong name.');
+        }
+        covers[hash] = file.value;
+      }
       dynamic json(String name) => jsonDecode(utf8.decode(files[name]!));
-      final books = data.books.storage.decodeBackup(files['books.bcbackup']!);
+      final books = data.books.storage.decodeBackup(
+        files['books.bcbackup']!,
+        sharedCovers: covers,
+      );
       final snapshots = <String, Uint8List>{};
       for (final file in files.entries.where(
         (e) => _snapshotName.hasMatch(e.key),
       )) {
-        data.books.storage.decodeBackup(file.value);
+        data.books.storage.decodeBackup(file.value, sharedCovers: covers);
         snapshots[p.basename(file.key)] = file.value;
       }
       final rows = json('manga.json') as List;
-      final entries = rows
-          .map((e) => MangaEntry.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-      if (entries.map((e) => e.id).toSet().length != entries.length ||
-          entries.any((e) => e.title.trim().isEmpty)) {
+      // Older versions could save manga that shared an id. Keep every title.
+      final entries = MangaEntry.withUniqueIds(
+        rows
+            .map((e) => MangaEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+      if (entries.any((e) => e.title.trim().isEmpty)) {
         throw const FormatException('Invalid manga entries.');
       }
       final filmState = json('film.json') as Map<String, dynamic>;
@@ -221,6 +288,7 @@ class CompanionBackup {
         settings: settings,
         preferences: preferences,
         bookSnapshots: snapshots,
+        covers: covers,
         createdAt: DateTime.parse(manifest['createdAt'] as String),
       );
     } on FormatException {
@@ -255,19 +323,52 @@ class CompanionBackup {
     }
   }
 
+  /// Whether [create] would include this snapshot.
+  Future<bool> _canBackUp(File snapshot) async {
+    if (!_snapshotName.hasMatch(
+          'book-snapshots/${p.basename(snapshot.path)}',
+        ) ||
+        await snapshot.length() > StorageService.maxImportBytes) {
+      return false;
+    }
+    try {
+      data.books.storage.decodeBackup(await snapshot.readAsBytes());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   List<Future<void> Function()> _steps(CompanionBackupPreview preview) => [
     () => data.books.restoreCompanion(preview.books),
     () async {
       final folder = Directory(
         p.join((await data.books.storage.directory).path, 'snapshots'),
       );
-      for (final file in preview.bookSnapshots.entries) {
-        await atomicWrite(File(p.join(folder.path, file.key)), file.value);
-      }
-      for (final obsolete in await data.books.storage.snapshots()) {
-        if (!preview.bookSnapshots.containsKey(p.basename(obsolete.path))) {
-          await obsolete.delete();
+      final storage = data.books.storage;
+      for (final existing in await storage.snapshots()) {
+        if (await _canBackUp(existing)) {
+          if (!preview.bookSnapshots.containsKey(p.basename(existing.path))) {
+            await existing.delete();
+          }
+        } else {
+          // The recovery copy cannot include this one, so never delete it.
+          await existing.rename(
+            '${existing.path}.kept-${DateTime.now().microsecondsSinceEpoch}',
+          );
         }
+      }
+      // Archives list snapshots newest first. Retention uses file times.
+      var age = 0;
+      for (final file in preview.bookSnapshots.entries) {
+        final target = File(p.join(folder.path, file.key));
+        await atomicWrite(
+          target,
+          storage.attachCovers(file.value, preview.covers),
+        );
+        await target.setLastModified(
+          preview.createdAt.subtract(Duration(minutes: age++)),
+        );
       }
     },
     () => data.mangaLibrary.restoreCompanion(preview.mangaEntries),
@@ -286,7 +387,12 @@ class CompanionBackup {
       data.filmLibrary.setSort(
         film.SortMode.values.byName(preview.preferences['filmSort']),
       );
-      if (!await data.settings.update(preview.settings)) {
+      // App lock depends on this phone's screen lock, so a backup must neither
+      // turn it on (you could be locked out) nor off (without authentication).
+      if (!await data.settings.update({
+        ...preview.settings,
+        'appLock': data.settings.appLock,
+      })) {
         throw const FileSystemException('Could not restore shared settings.');
       }
     },
@@ -296,6 +402,7 @@ class CompanionBackup {
     // A durable rollback copy and journal also cover process termination mid-restore.
     final beforeBytes = await create(recoveryCopy: true);
     final before = decode(beforeBytes);
+    await _setAsideOldCopy();
     await atomicWrite(await _recovery, beforeBytes);
     await atomicWrite(await _journal, utf8.encode('{"pending":true}'));
     try {
@@ -323,11 +430,72 @@ class CompanionBackup {
 
   Future<void> recoverInterruptedRestore() async {
     final journal = await _journal;
-    if (!await journal.exists()) return;
+    if (!await journal.exists()) {
+      // Finishes a recovery that was closed right after it succeeded.
+      final before = await _beforeRecovery;
+      if (await before.exists() && !await hasRecovery()) {
+        await before.rename((await _recovery).path);
+      }
+      await _setAsideOldCopy();
+      return;
+    }
     final previous = decode(await recoveryBytes());
     for (final step in _steps(previous)) {
       await step();
     }
+    await _setAsideOldCopy();
     await journal.delete();
+  }
+
+  /// [_beforeRecovery] is reused by retries of one failed recovery only. Once
+  /// that is over, it must never stand in for a new copy.
+  Future<void> _setAsideOldCopy() async {
+    final before = await _beforeRecovery;
+    if (await before.exists()) {
+      await before.rename(
+        '${before.path}.kept-${DateTime.now().microsecondsSinceEpoch}',
+      );
+    }
+  }
+
+  /// Restores [preview] when the automatic recovery copy cannot be used.
+  ///
+  /// The libraries may already be a mix, so there is nothing good to roll back
+  /// to. The old recovery files stay in place until every step has succeeded.
+  /// If one fails, the next start still shows the recovery choices.
+  ///
+  /// Some libraries may not have been reached by the restore, so they are all
+  /// copied first. Retries keep that first copy and need no more space. It
+  /// becomes the recovery copy that can be reviewed in the app.
+  Future<void> restoreAfterFailedRecovery(
+    CompanionBackupPreview preview,
+  ) async {
+    final before = await _beforeRecovery;
+    if (!await before.exists()) {
+      await atomicWrite(before, await create(recoveryCopy: true));
+    }
+    try {
+      for (final step in _steps(preview)) {
+        await step();
+      }
+    } catch (_) {
+      throw const FormatException(
+        'The backup could not be fully restored. Free some space, then choose it again.',
+      );
+    }
+    await skipFailedRecovery();
+    await before.rename((await _recovery).path);
+  }
+
+  /// Keeps the libraries as they are now. After an interrupted restore, only
+  /// call this once the user knows they may be incomplete.
+  ///
+  /// The recovery files are renamed, which needs no free space. The journal
+  /// goes last: until then, the next start still asks what to do.
+  Future<void> skipFailedRecovery() async {
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    for (final file in [await _recovery, await _journal]) {
+      if (await file.exists()) await file.rename('${file.path}.kept-$stamp');
+    }
   }
 }

@@ -369,7 +369,7 @@ class FilmLibraryController extends LibraryController {
                 (context) => showLibraryRating(
                   context,
                   entry.rating,
-                  (rating) => state.setRating(entry, rating),
+                  (rating) => state.setRating(entry, rating.toInt()),
                 ),
               ),
               LibraryAction(

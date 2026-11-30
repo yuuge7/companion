@@ -268,6 +268,7 @@ class MangaLibraryController extends LibraryController {
                   context,
                   entry.rating,
                   (rating) => state.setRating(entry.id, rating),
+                  halfStars: true,
                 ),
               ),
               LibraryAction('reread', 'Start reread', Icons.replay, (_) async {

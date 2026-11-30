@@ -12,7 +12,8 @@ search, filters, ratings and backup tools.
 
 - **Books:** reading progress, audiobook listening time, editions, rereads, quotes
   and reading sessions. Complete backups include cover images.
-- **Manga:** chapter progress, rereads and reading history, with imports from
+- **Manga:** chapter or volume progress, half-star ratings, rereads and reading
+  history, with imports from
   MyAnimeList, Anime-Planet and Mihon/Tachiyomi.
 - **Film:** movie and series libraries, viewing logs, episode/season progress,
   statistics and optional folder backups.
@@ -86,11 +87,18 @@ ongoing series retain an unknown total rather than using their aired count.
 For an all-library round trip, open **Settings → Complete Companion backup**.
 Choose **Save complete backup** to export a `.companion` archive. To restore,
 choose a file, review the counts and then select **Replace libraries and restore**.
-This replaces all four libraries and shared settings, including privacy settings.
+This replaces all four libraries and shared settings, including hiding the
+recent-apps preview. **App lock is never changed by a restore:** it depends on each
+phone's screen lock, so turn it on in Settings on every phone that needs it.
 The prior libraries are saved locally and can be reviewed from the same screen;
-an interrupted restore recovers them on the next startup. Keep an exported copy
-off the device. Backups include book cover files; manga and poster image URLs are
-preserved. Complete archives are limited to 150 MB; per-library exports remain
+an interrupted restore recovers them on the next startup. If that copy cannot be
+used, Companion asks whether to try again, restore another backup or open the
+libraries as they are, and keeps the recovery files. Every backup is checked before
+it is saved. Keep an exported copy off the device. Backups include book cover files; manga and poster image URLs are
+preserved. Book snapshots share their covers with the library, so each cover is
+stored once. This format (version 2) needs this version of Companion or newer;
+version 1 archives can still be restored. Complete archives are limited to 150 MB,
+including up to 100 MB for the book library; per-library exports remain
 available for larger collections. Trash keeps its existing 30-day retention.
 
 On Android, **Automatic complete backups** on the same screen lets you choose a
@@ -119,8 +127,8 @@ and open it on an Android device. Allow installation from your browser or file
 manager when Android prompts. Android 7.0 (API 24) or newer is required. The universal
 APK supports arm64-v8a, armeabi-v7a and x86_64.
 
-Releases from `main` are stable releases. Pull request builds are marked as
-prereleases. Each release includes an APK, `CHANGELOG.md` generated from commit
+Releases are built only from `main`. Pull request builds are never signed or
+published. Each release includes an APK, `CHANGELOG.md` generated from commit
 messages, and `SHA256SUMS.txt`.
 
 Updates signed with the same key preserve the installed app's data. Older local
@@ -255,10 +263,13 @@ and builds an unsigned release APK on Linux. After a successful run, `Companion
 release` verifies the APK's application ID and version, signs it with the permanent
 key, and publishes a new release named **Companion vX.Y**.
 
-PR source is built without secrets. The signing workflow runs helpers from the
-default branch and treats the downloaded APK as data. Fork PRs follow the same path;
-GitHub may require a maintainer to approve their CI run first. Both workflow files
-must be present on the repository's default branch (`main`) to enable publication.
+Pull requests, including those from forks, are built and tested without secrets.
+Their APKs stay unsigned CI artifacts. **They are never signed with the release key or
+published:** checking an APK's package and version does not show that its code is
+safe, and a signed build could replace the installed app and read its data.
+`Companion release` only accepts successful pushes and manual runs of this
+repository's own `main` branch. It runs helpers from the default branch and treats
+the downloaded APK as data. Both workflow files must be present on the repository's default branch (`main`) to enable publication.
 
 ### Versioning and release history
 
@@ -267,7 +278,8 @@ from the CI workflow's unique run number: run 1 is `Companion v1.2` with Android
 version `1.2.0+4`, run 2 is `Companion v1.3` / `1.3.0+5`, and so on. If the existing
 workflow already has runs, numbering continues from its current run number.
 
-Each push or PR update receives a new version. Failed runs can leave gaps. A rerun
+Each CI run reserves a version, but only `main` runs are released. Pull requests and
+failed runs leave gaps. A rerun
 keeps the original version; a published release is left unchanged. Tags are never
 force-moved and published assets are never replaced. CI updates `pubspec.yaml` in
 its workspace and does not create version-bump commits in the repository.
@@ -278,15 +290,19 @@ CI workflow to reset its run counter. To start a new major series, increase
 so Android version codes continue increasing.
 
 The changelog lists commit subjects and links since the previous stable release.
-PR changelogs list commits relative to `main`; the first stable release includes
-the existing history. Releases are published only after the APK, changelog and
+The first stable release includes the existing history. Older pull request
+prereleases are ignored. Releases are published only after the APK, changelog and
 checksums have all uploaded. An interrupted draft can be completed by a rerun
 when its existing assets match; differing assets cause a failure instead of an
 overwrite.
 
 ### Repository configuration
 
-In **Settings → Secrets and variables → Actions**, create these repository secrets:
+In **Settings → Environments**, create an environment named `release`. Limit its
+deployment branches to `main` and add yourself as a required reviewer, so every use
+of the signing key needs approval. Add these secrets **to that environment**. If they
+already exist as repository secrets, add them to the environment first, then delete
+the repository copies so no other workflow can use them:
 
 | Secret | Local source |
 | --- | --- |
@@ -310,9 +326,9 @@ Enable GitHub Actions and allow the actions used by the workflows. The publishin
 workflow requests `contents: write` for releases/tags and `actions: read` for the
 build artifact; no personal token is needed for ordinary code changes.
 
-For releases of PRs that modify `.github/workflows`, GitHub also requires permission
-to write workflows when tagging that source commit. Add an optional `RELEASE_TOKEN`
-secret containing a repository-scoped fine-grained token with **Contents: read and
+If tagging a `main` commit that changes `.github/workflows` is refused, GitHub needs
+permission to write workflows. Add an optional `RELEASE_TOKEN` secret to the `release`
+environment containing a repository-scoped fine-grained token with **Contents: read and
 write** and **Workflows: read and write**. The publisher uses it only for release
 publication; it is never supplied to PR builds.
 
@@ -345,7 +361,7 @@ key prevents future updates from matching this app's existing signature.
 The configuration uses a path relative to the project root, so moving between
 Windows, macOS and Linux does not require editing the keystore path. Set
 `ANDROID_HOME` to your Android SDK if using the standalone CI signing helper.
-Repository secrets remain configured in GitHub and do not need to be recreated
+Release secrets remain configured in GitHub and do not need to be recreated
 when you change computers.
 
 `python scripts/signing.py generate` creates a new identity only when none of the

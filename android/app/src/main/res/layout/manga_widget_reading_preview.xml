@@ -34,7 +34,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="3"
+            android:text="@string/manga_widget_preview_count"
             android:textColor="@color/manga_widget_ink_faint"
             android:textSize="13sp" />
     </LinearLayout>
@@ -85,7 +85,7 @@
                     android:ellipsize="end"
                     android:fontFamily="serif"
                     android:maxLines="1"
-                    android:text="Berserk"
+                    android:text="@string/manga_widget_preview_title_1"
                     android:textColor="@color/manga_widget_ink"
                     android:textSize="14sp" />
 
@@ -95,7 +95,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:fontFamily="monospace"
-                    android:text="364"
+                    android:text="@string/manga_widget_preview_chapter_1"
                     android:textColor="@color/manga_widget_accent"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -106,7 +106,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:fontFamily="monospace"
-                    android:text="/ —"
+                    android:text="@string/manga_widget_preview_ongoing"
                     android:textColor="@color/manga_widget_ink_faint"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -123,7 +123,7 @@
                 android:background="@color/manga_widget_raised"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="+"
+                android:text="@string/manga_widget_bump"
                 android:textColor="@color/manga_widget_ink"
                 android:textSize="20sp"
                 android:visibility="visible" />
@@ -134,7 +134,7 @@
                 android:layout_height="match_parent"
                 android:background="@color/manga_widget_raised"
                 android:gravity="center"
-                android:text="✓"
+                android:text="@string/manga_widget_done"
                 android:textColor="@color/manga_widget_done"
                 android:textSize="18sp"
                 android:visibility="gone" />
@@ -176,7 +176,7 @@
                     android:ellipsize="end"
                     android:fontFamily="serif"
                     android:maxLines="1"
-                    android:text="Vagabond"
+                    android:text="@string/manga_widget_preview_title_2"
                     android:textColor="@color/manga_widget_ink"
                     android:textSize="14sp" />
 
@@ -186,7 +186,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:fontFamily="monospace"
-                    android:text="327"
+                    android:text="@string/manga_widget_preview_chapter_2"
                     android:textColor="@color/manga_widget_accent"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -197,7 +197,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:fontFamily="monospace"
-                    android:text="/ —"
+                    android:text="@string/manga_widget_preview_ongoing"
                     android:textColor="@color/manga_widget_ink_faint"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -214,7 +214,7 @@
                 android:background="@color/manga_widget_raised"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="+"
+                android:text="@string/manga_widget_bump"
                 android:textColor="@color/manga_widget_ink"
                 android:textSize="20sp"
                 android:visibility="visible" />
@@ -225,7 +225,7 @@
                 android:layout_height="match_parent"
                 android:background="@color/manga_widget_raised"
                 android:gravity="center"
-                android:text="✓"
+                android:text="@string/manga_widget_done"
                 android:textColor="@color/manga_widget_done"
                 android:textSize="18sp"
                 android:visibility="gone" />
@@ -267,7 +267,7 @@
                     android:ellipsize="end"
                     android:fontFamily="serif"
                     android:maxLines="1"
-                    android:text="Monster"
+                    android:text="@string/manga_widget_preview_title_3"
                     android:textColor="@color/manga_widget_ink"
                     android:textSize="14sp" />
 
@@ -277,7 +277,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:fontFamily="monospace"
-                    android:text="162"
+                    android:text="@string/manga_widget_preview_chapter_3"
                     android:textColor="@color/manga_widget_accent"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -288,7 +288,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:fontFamily="monospace"
-                    android:text="/ 162"
+                    android:text="@string/manga_widget_preview_total_3"
                     android:textColor="@color/manga_widget_ink_faint"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -305,7 +305,7 @@
                 android:background="@color/manga_widget_raised"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="+"
+                android:text="@string/manga_widget_bump"
                 android:textColor="@color/manga_widget_ink"
                 android:textSize="20sp"
                 android:visibility="gone" />
@@ -316,7 +316,7 @@
                 android:layout_height="match_parent"
                 android:background="@color/manga_widget_raised"
                 android:gravity="center"
-                android:text="✓"
+                android:text="@string/manga_widget_done"
                 android:textColor="@color/manga_widget_done"
                 android:textSize="18sp"
                 android:visibility="visible" />
@@ -396,7 +396,7 @@
                 android:background="@color/manga_widget_raised"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="+"
+                android:text="@string/manga_widget_bump"
                 android:textColor="@color/manga_widget_ink"
                 android:textSize="20sp"
                 android:visibility="visible" />
@@ -407,7 +407,7 @@
                 android:layout_height="match_parent"
                 android:background="@color/manga_widget_raised"
                 android:gravity="center"
-                android:text="✓"
+                android:text="@string/manga_widget_done"
                 android:textColor="@color/manga_widget_done"
                 android:textSize="18sp"
                 android:visibility="gone" />
@@ -487,7 +487,7 @@
                 android:background="@color/manga_widget_raised"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="+"
+                android:text="@string/manga_widget_bump"
                 android:textColor="@color/manga_widget_ink"
                 android:textSize="20sp"
                 android:visibility="visible" />
@@ -498,7 +498,7 @@
                 android:layout_height="match_parent"
                 android:background="@color/manga_widget_raised"
                 android:gravity="center"
-                android:text="✓"
+                android:text="@string/manga_widget_done"
                 android:textColor="@color/manga_widget_done"
                 android:textSize="18sp"
                 android:visibility="gone" />

@@ -199,6 +199,20 @@ class AnimeEntry {
     return AnimeEntry.fromJson(json);
   }
 
+  /// Moves to another shelf. Completing a title adds today as its finish date
+  /// if it has none, so the diary includes it. Existing dates never change.
+  AnimeEntry withStatus(AnimeStatus next, {DateTime? now}) {
+    if (next == status) return this;
+    final at = now ?? DateTime.now();
+    final json = toJson()
+      ..['status'] = next.name
+      ..['updatedAt'] = at.millisecondsSinceEpoch;
+    if (next == AnimeStatus.completed && finishedDate.isEmpty) {
+      json['finishedDate'] = at.toLocal().toIso8601String().substring(0, 10);
+    }
+    return AnimeEntry.fromJson(json);
+  }
+
   AnimeEntry rewatch() {
     final json = toJson()
       ..['status'] = 'watching'

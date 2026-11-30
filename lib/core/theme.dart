@@ -77,6 +77,12 @@ ThemeData buildCompanionTheme(Brightness brightness, {ColorScheme? scheme}) {
         raised: c.panel,
       ),
     ],
+    // Android's default transition lets every navigator's current page react to
+    // a back swipe, even in a hidden tab or behind the app lock. This has the
+    // same look, and leaves Back to the app.
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {TargetPlatform.android: FadeForwardsPageTransitionsBuilder()},
+    ),
     scaffoldBackgroundColor: c.ground,
     canvasColor: c.ground,
     dividerColor: c.rule,
@@ -236,6 +242,8 @@ ThemeData buildCompanionTheme(Brightness brightness, {ColorScheme? scheme}) {
         fontWeight: FontWeight.w600,
       ),
       unselectedLabelTextStyle: CompanionType.small.copyWith(color: c.inkMuted),
+      selectedIconTheme: IconThemeData(color: c.ink),
+      unselectedIconTheme: IconThemeData(color: c.inkMuted),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: c.accent,

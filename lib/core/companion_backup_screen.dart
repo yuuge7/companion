@@ -10,6 +10,23 @@ import 'automatic_backup.dart';
 import 'companion_backup.dart';
 import 'companion_data.dart';
 
+/// Lets the user choose a .companion file. Null when cancelled.
+Future<Uint8List?> pickCompanionBackup() async {
+  final picked = await FilePicker.pickFile();
+  if (picked == null) return null;
+  final path = picked.path;
+  if (path == null) {
+    throw const FormatException(
+      'That file could not be read. Choose a local backup.',
+    );
+  }
+  final file = File(path);
+  if (await file.length() > CompanionBackup.maxBytes) {
+    throw const FormatException('Backup exceeds 150 MB.');
+  }
+  return file.readAsBytes();
+}
+
 class CompanionBackupScreen extends StatefulWidget {
   const CompanionBackupScreen({super.key, required this.data});
   final CompanionData data;
@@ -99,55 +116,32 @@ class _CompanionBackupScreenState extends State<CompanionBackupScreen>
   }
 
   Future<void> _export() => _run(() async {
-    final bytes = await _backup.create();
+    final bytes = await _backup.createVerified();
     final name =
         'Companion-${DateFormat('yyyy-MM-dd').format(DateTime.now())}.companion';
-    final path = await FilePicker.platform.saveFile(
-      fileName: name,
-      bytes: bytes,
-    );
-    if (path != null && !Platform.isAndroid && !Platform.isIOS) {
-      await File(path).writeAsBytes(bytes, flush: true);
-    }
-    if (path != null && mounted) {
+    final saved = await FilePicker.saveFile(fileName: name, bytes: bytes);
+    if (saved != null && mounted) {
       setState(() => _message = 'Complete backup saved.');
     }
   });
   Future<void> _import({bool recovery = false}) => _run(() async {
     setState(() => _preview = null);
-    Uint8List bytes;
-    if (recovery) {
-      bytes = await _backup.recoveryBytes();
-    } else {
-      final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-      if (picked == null) return;
-      final item = picked.files.single;
-      if (item.size > CompanionBackup.maxBytes) {
-        throw const FormatException('Backup exceeds 150 MB.');
-      }
-      if (item.path != null) {
-        final file = File(item.path!);
-        if (await file.length() > CompanionBackup.maxBytes) {
-          throw const FormatException('Backup exceeds 150 MB.');
-        }
-        bytes = await file.readAsBytes();
-      } else if (item.bytes != null) {
-        bytes = item.bytes!;
-      } else {
-        throw const FormatException(
-          'That file could not be read. Choose a local backup.',
-        );
-      }
-    }
+    final bytes = recovery
+        ? await _backup.recoveryBytes()
+        : await pickCompanionBackup();
+    if (bytes == null) return;
     final preview = _backup.decode(bytes);
     if (mounted) setState(() => _preview = preview);
   });
   Future<void> _restore() => _run(() async {
-    await _backup.restore(_preview!);
+    final preview = _preview!;
+    await _backup.restore(preview);
     if (mounted) {
       setState(() {
         _preview = null;
-        _message = 'All four libraries and shared settings restored.';
+        _message =
+            'All four libraries and shared settings restored.'
+            '${preview.settings['appLock'] == true && !widget.data.settings.appLock ? ' App lock was on in this backup. To use it on this phone, turn it on in Settings.' : ''}';
       });
     }
   });
@@ -318,10 +312,12 @@ class _CompanionBackupScreenState extends State<CompanionBackupScreen>
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(count.key),
-                trailing: Text('${count.value} entries'),
+                trailing: Text(
+                  '${count.value} ${count.value == 1 ? 'entry' : 'entries'}',
+                ),
               ),
             const Text(
-              'Restoring replaces all four current libraries and shared settings, including privacy settings. A recovery copy of your current libraries is saved on this device first. Older trash may have expired.',
+              'Restoring replaces all four current libraries and shared settings, including hiding the recent-apps preview. This phone keeps its own app lock setting. A recovery copy of your current libraries is saved on this device first. Older trash may have expired.',
             ),
             const SizedBox(height: 16),
             FilledButton.icon(

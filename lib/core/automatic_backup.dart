@@ -23,18 +23,25 @@ class AutomaticBackup {
   static Future<void> backupNow() => channel.invokeMethod('backupNow');
 
   static Future<void> prepare(CompanionData data, String path) async {
-    final backup = CompanionBackup(data);
-    final bytes = await backup.create();
     // Never publish an archive which the restore flow cannot read.
-    backup.decode(bytes);
+    final bytes = await CompanionBackup(data).createVerified();
     await atomicWrite(File(path), bytes);
+  }
+
+  /// [prepare] for the native scheduler, which shows the message to the user.
+  static Future<bool> prepareForNative(CompanionData data, String path) async {
+    try {
+      await prepare(data, path);
+      return true;
+    } on FormatException catch (e) {
+      throw PlatformException(code: 'backup_invalid', message: e.message);
+    }
   }
 
   static void attach(CompanionData data) {
     channel.setMethodCallHandler((call) async {
       if (call.method != 'prepare') throw MissingPluginException();
-      await prepare(data, call.arguments as String);
-      return true;
+      return prepareForNative(data, call.arguments as String);
     });
   }
 

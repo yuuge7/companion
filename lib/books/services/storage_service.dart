@@ -194,15 +194,14 @@ class StorageService {
             (s.totalLength != null && s.currentPage > s.totalLength!)) {
           fail('progress exceeds the book length.');
         }
-        DateTime? previous;
+        // Entries stay in the order they were logged. Their times can still go
+        // backwards after travel or a clock change, so that is not an error.
         for (final p in s.progress) {
           if (p.page < 0 ||
               (p.fromPage != null && p.fromPage! < 0) ||
-              (s.totalLength != null && p.page > s.totalLength!) ||
-              (previous != null && p.date.isBefore(previous))) {
+              (s.totalLength != null && p.page > s.totalLength!)) {
             fail('invalid progress log.');
           }
-          previous = p.date;
         }
       }
       final quoteIds = <String>{};
@@ -317,7 +316,70 @@ class StorageService {
     return Uint8List.fromList(ZipEncoder().encode(archive));
   }
 
-  ImportData decodeBackup(Uint8List bytes) {
+  static final _coverFile = RegExp(r'^covers/[a-f0-9]{64}\.jpg$');
+
+  /// Returns a book archive without its cover files. Each cover is added to
+  /// [covers] under its checksum, once, however many archives share it.
+  Uint8List detachCovers(Uint8List bytes, Map<String, Uint8List> covers) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final manifest = archive.findFile('manifest.json');
+    if (manifest == null) {
+      throw const LibraryFormatException('Backup manifest is missing.');
+    }
+    final hashes =
+        (jsonDecode(utf8.decode(manifest.content)) as Map)['files'] as Map;
+    final data = Archive();
+    final found = <String, Uint8List>{};
+    for (final file in archive.files) {
+      if (!_coverFile.hasMatch(file.name)) {
+        final content = file.content;
+        data.addFile(ArchiveFile(file.name, content.length, content));
+        continue;
+      }
+      final hash = hashes[file.name] as String;
+      if (covers.containsKey(hash) || found.containsKey(hash)) continue;
+      final content = file.content;
+      if (sha256.convert(content).toString() != hash) {
+        throw LibraryFormatException('Checksum failed for ${file.name}.');
+      }
+      found[hash] = content;
+    }
+    covers.addAll(found);
+    return Uint8List.fromList(ZipEncoder().encode(data));
+  }
+
+  /// Puts back the covers taken out by [detachCovers]. A complete archive is
+  /// returned unchanged.
+  Uint8List attachCovers(Uint8List bytes, Map<String, Uint8List> covers) {
+    if (covers.isEmpty) return bytes;
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final names = archive.files.map((f) => f.name).toSet();
+    final manifest = archive.findFile('manifest.json')!;
+    final hashes =
+        (jsonDecode(utf8.decode(manifest.content)) as Map)['files'] as Map;
+    final complete = Archive();
+    for (final file in archive.files) {
+      final content = file.content;
+      complete.addFile(ArchiveFile(file.name, content.length, content));
+    }
+    for (final hash in hashes.entries) {
+      if (names.contains(hash.key) || !_coverFile.hasMatch('${hash.key}')) {
+        continue;
+      }
+      final content = covers[hash.value]!;
+      complete.addFile(
+        ArchiveFile.noCompress('${hash.key}', content.length, content),
+      );
+    }
+    return Uint8List.fromList(ZipEncoder().encode(complete));
+  }
+
+  /// [sharedCovers] holds already verified covers by checksum, for archives
+  /// made by [detachCovers].
+  ImportData decodeBackup(
+    Uint8List bytes, {
+    Map<String, Uint8List> sharedCovers = const {},
+  }) {
     try {
       if (bytes.length > maxImportBytes) {
         throw const LibraryFormatException('Backup exceeds 100 MB.');
@@ -338,7 +400,7 @@ class StorageService {
         }
         if (entry.name != 'library.json' &&
             entry.name != 'manifest.json' &&
-            !RegExp(r'^covers/[a-f0-9]{64}\.jpg$').hasMatch(entry.name)) {
+            !_coverFile.hasMatch(entry.name)) {
           throw const LibraryFormatException(
             'Backup contains an unsafe file path.',
           );
@@ -360,10 +422,28 @@ class StorageService {
         throw const LibraryFormatException('Unsupported backup version.');
       }
       final hashes = manifest['files'] as Map<String, dynamic>;
+      final shared = <String>{};
+      for (final hash in hashes.entries) {
+        final cover = sharedCovers[hash.value];
+        if (cover == null ||
+            files.containsKey(hash.key) ||
+            !_coverFile.hasMatch(hash.key)) {
+          continue;
+        }
+        total += cover.length;
+        if (total > maxImportBytes) {
+          throw const LibraryFormatException(
+            'Book covers and data exceed the 100 MB book library limit.',
+          );
+        }
+        files[hash.key] = cover;
+        shared.add(hash.key);
+      }
       if (hashes.length != files.length - 1) {
         throw const LibraryFormatException('Incomplete backup manifest.');
       }
       for (final hash in hashes.entries) {
+        if (shared.contains(hash.key)) continue;
         final content = files[hash.key];
         if (content == null ||
             sha256.convert(content).toString() != hash.value) {
@@ -406,8 +486,7 @@ class StorageService {
   }
 
   Future<ImportData?> pickImport() async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = picked?.files.single.path;
+    final path = (await FilePicker.pickFile())?.path;
     if (path == null) return null;
     final source = File(path);
     if (await source.length() > maxImportBytes) {
@@ -445,12 +524,12 @@ class StorageService {
 
   Future<String?> exportBooks(List<Book> books) async =>
       saveExport('book_companion.bcbackup', await backupBytes(books));
-  Future<String?> saveExport(String name, List<int> bytes) =>
-      FilePicker.platform.saveFile(
+  Future<String?> saveExport(String name, List<int> bytes) async =>
+      (await FilePicker.saveFile(
         dialogTitle: 'Save $name',
         fileName: name,
         bytes: Uint8List.fromList(bytes),
-      );
+      ))?.toString();
   Future<void> snapshot(List<Book> books, {bool force = false}) async {
     final folder = Directory('${(await directory).path}/snapshots');
     await folder.create(recursive: true);

@@ -96,7 +96,7 @@ class _AnimeEditorState extends State<AnimeEditor> {
   }
 
   void _save() {
-    if (!_form.currentState!.validate()) return;
+    if (!validateLibraryForm(_form)) return;
     try {
       final json =
           widget.initial?.toJson() ??
@@ -120,7 +120,6 @@ class _AnimeEditorState extends State<AnimeEditor> {
             : int.parse(text);
       }
       json['animeFormat'] = _format.name;
-      json['status'] = _status.name;
       json['rating'] = _rating;
       json['tags'] = _fields['tags']!.text
           .split(',')
@@ -129,7 +128,10 @@ class _AnimeEditorState extends State<AnimeEditor> {
           .toSet()
           .toList();
       json['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
-      Navigator.pop(context, AnimeEntry.fromJson(json));
+      // A new title keeps only the dates that were entered. Moving an existing
+      // one follows the same rules as everywhere else.
+      if (widget.initial == null) json['status'] = _status.name;
+      Navigator.pop(context, AnimeEntry.fromJson(json).withStatus(_status));
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -185,76 +187,85 @@ class _AnimeEditorState extends State<AnimeEditor> {
     ),
     body: Form(
       key: _form,
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: _lookup,
-              icon: const Icon(Icons.search),
-              label: const Text('Find an anime'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _lookup,
+                icon: const Icon(Icons.search),
+                label: const Text('Find an anime'),
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          _field('title', 'Anime title', required: true),
-          DropdownButtonFormField<AnimeFormat>(
-            key: ValueKey(_format),
-            initialValue: _format,
-            decoration: const InputDecoration(labelText: 'Anime format'),
-            items: AnimeFormat.values
-                .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))
-                .toList(),
-            onChanged: (value) => setState(() => _format = value!),
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<AnimeStatus>(
-            initialValue: _status,
-            decoration: const InputDecoration(labelText: 'Anime shelf'),
-            items: AnimeStatus.values
-                .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
-                .toList(),
-            onChanged: (value) => setState(() => _status = value!),
-          ),
-          const SizedBox(height: 20),
-          if (_format == AnimeFormat.movie) ...[
-            _field('episodeMinutes', 'Movie runtime (minutes)', numeric: true),
-            _field('watchedMinutes', 'Minutes watched', numeric: true),
-          ] else ...[
-            _field('currentEpisode', 'Episodes watched', numeric: true),
-            _field(
-              'totalEpisodes',
-              'Total episodes (blank if unknown)',
-              numeric: true,
+            const SizedBox(height: 16),
+            _field('title', 'Anime title', required: true),
+            DropdownButtonFormField<AnimeFormat>(
+              key: ValueKey(_format),
+              initialValue: _format,
+              decoration: const InputDecoration(labelText: 'Anime format'),
+              items: AnimeFormat.values
+                  .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))
+                  .toList(),
+              onChanged: (value) => setState(() => _format = value!),
             ),
-            _field(
-              'episodeMinutes',
-              'Minutes per episode (optional)',
-              numeric: true,
+            const SizedBox(height: 16),
+            DropdownButtonFormField<AnimeStatus>(
+              initialValue: _status,
+              decoration: const InputDecoration(labelText: 'Anime shelf'),
+              items: AnimeStatus.values
+                  .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
+                  .toList(),
+              onChanged: (value) => setState(() => _status = value!),
+            ),
+            const SizedBox(height: 20),
+            if (_format == AnimeFormat.movie) ...[
+              _field(
+                'episodeMinutes',
+                'Movie runtime (minutes)',
+                numeric: true,
+              ),
+              _field('watchedMinutes', 'Minutes watched', numeric: true),
+            ] else ...[
+              _field('currentEpisode', 'Episodes watched', numeric: true),
+              _field(
+                'totalEpisodes',
+                'Total episodes (blank if unknown)',
+                numeric: true,
+              ),
+              _field(
+                'episodeMinutes',
+                'Minutes per episode (optional)',
+                numeric: true,
+              ),
+            ],
+            _field('studio', 'Studio'),
+            _field('year', 'Release year', numeric: true),
+            _field('season', 'Release season (for example, Winter)'),
+            const Text('Rating'),
+            SharedStarRating(
+              value: _rating,
+              halfStars: true,
+              onChanged: (value) => setState(() => _rating = value.toDouble()),
+            ),
+            const Text(SharedStarRating.halfStarHint),
+            const SizedBox(height: 16),
+            _field('tags', 'Tags, separated by commas'),
+            _field('startedDate', 'Started (YYYY, YYYY-MM or YYYY-MM-DD)'),
+            _field('finishedDate', 'Finished (YYYY, YYYY-MM or YYYY-MM-DD)'),
+            _field('rewatches', 'Rewatches', numeric: true),
+            _field('watchUrl', 'Watch link'),
+            _field('posterUrl', 'Poster URL'),
+            _field('note', 'Notes', lines: 4),
+            FilledButton.icon(
+              onPressed: _save,
+              icon: const Icon(Icons.check),
+              label: const Text('Save anime'),
             ),
           ],
-          _field('studio', 'Studio'),
-          _field('year', 'Release year', numeric: true),
-          _field('season', 'Release season (for example, Winter)'),
-          const Text('Rating'),
-          SharedStarRating(
-            value: _rating,
-            onChanged: (value) => setState(() => _rating = value.toDouble()),
-          ),
-          const SizedBox(height: 16),
-          _field('tags', 'Tags, separated by commas'),
-          _field('startedDate', 'Started (YYYY, YYYY-MM or YYYY-MM-DD)'),
-          _field('finishedDate', 'Finished (YYYY, YYYY-MM or YYYY-MM-DD)'),
-          _field('rewatches', 'Rewatches', numeric: true),
-          _field('watchUrl', 'Watch link'),
-          _field('posterUrl', 'Poster URL'),
-          _field('note', 'Notes', lines: 4),
-          FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.check),
-            label: const Text('Save anime'),
-          ),
-        ],
+        ),
       ),
     ),
   );

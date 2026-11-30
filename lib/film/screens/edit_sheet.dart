@@ -25,7 +25,7 @@ Future<ShelfEntry?> showEditSheet(
     final editor = GlobalKey<_EditSheetState>();
     return Navigator.of(context).push<ShelfEntry>(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
+        builder: (context) => Scaffold(
           appBar: libraryEditorBar(
             context,
             initial == null ? 'Add film or series' : 'Edit film or series',

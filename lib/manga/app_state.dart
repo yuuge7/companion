@@ -286,10 +286,27 @@ class AppState extends ChangeNotifier {
     final added = <MangaEntry>[];
     final updated = <MangaEntry>[];
     final skipped = <MangaEntry>[];
+    // Two incoming titles must never claim one entry or share an id.
+    // Exact ids are matched first, so the order of the file does not matter.
+    final usedIds = mineById.keys.toSet();
+    final matches = <String, MangaEntry>{};
+    final claimed = <String>{};
     for (final MapEntry(key: key, value: inc) in byTitle.entries) {
-      final mine = mineById[inc.id] ?? mineByKey[key];
+      final mine = mineById[inc.id];
+      if (mine != null && claimed.add(mine.id)) matches[key] = mine;
+    }
+    for (final key in byTitle.keys) {
+      final mine = mineByKey[key];
+      if (!matches.containsKey(key) && mine != null && claimed.add(mine.id)) {
+        matches[key] = mine;
+      }
+    }
+    for (final MapEntry(key: key, value: inc) in byTitle.entries) {
+      final mine = matches[key];
       if (mine == null) {
-        added.add(inc);
+        added.add(
+          usedIds.add(inc.id) ? inc : inc.copyWith(id: MangaEntry.newId()),
+        );
         continue;
       }
       final legacy =

@@ -74,6 +74,12 @@ jobs:
         env:
           COMPANION_UNSIGNED_RELEASE: 'true'
         run: flutter build apk --release
+      # The release build above also refreshes the generated plugin list.
+      - name: Run Android lint
+        working-directory: android
+        env:
+          COMPANION_UNSIGNED_RELEASE: 'true'
+        run: ./gradlew :app:lintRelease
       - uses: actions/upload-artifact@v4
         with:
           name: Companion-unsigned-${{ github.run_id }}-${{ github.run_attempt }}

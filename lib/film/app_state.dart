@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -67,14 +65,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> restoreCompanion(Map<String, dynamic> state) async {
     validateCompanionState(state);
-    if (loadFailed && _store.directory != null) {
-      final damaged = File('${_store.directory!.path}/shelf-v2.json');
-      if (await damaged.exists()) {
-        await damaged.copy(
-          '${damaged.path}.damaged-${DateTime.now().millisecondsSinceEpoch}',
-        );
-      }
-    }
     entries = (state['entries'] as List)
         .map((e) => ShelfEntry.fromJson(Map<String, dynamic>.from(e)))
         .toList();

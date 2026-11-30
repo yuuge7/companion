@@ -81,6 +81,13 @@ class MainActivity : FlutterFragmentActivity() {
                     TonightWidget.refresh(this)
                     result.success(null)
                 }
+                "openSecuritySettings" -> try {
+                    // Its own task, so opening Companion again shows the app.
+                    startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(null)
+                } catch (e: Exception) { result.error("no_settings", "Open Android settings to set a screen lock.", null) }
+                "leaveApp" -> result.success(moveTaskToBack(true))
                 "initialBook" -> {
                     result.success(intent.getStringExtra("bookId"))
                     intent.removeExtra("bookId")
@@ -240,8 +247,9 @@ class MainActivity : FlutterFragmentActivity() {
             val uri = data?.data
             if (resultCode != Activity.RESULT_OK || uri == null) { result.success(false); return }
             try {
-                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                contentResolver.takePersistableUriPermission(uri, flags)
+                // Backups write files and read them back, so both grants are required.
+                contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (completeFolder) CompleteBackups.configure(this, uri) else Backups.configure(this, uri)
                 result.success(true)
             } catch (e: Exception) { result.error("permission", "Could not keep access to this folder", null) }

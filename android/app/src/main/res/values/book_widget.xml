@@ -1,1 +1,5 @@
-<resources><string name="book_widget_description">Your current book and progress. Tap to update.</string></resources>
+<resources><string name="book_widget_description">Your current book and progress. Tap to update.</string>
+    <string name="book_widget_header">BOOK COMPANION</string>
+    <string name="book_widget_empty">No book open</string>
+    <string name="book_widget_hint">Tap to update progress</string>
+</resources>

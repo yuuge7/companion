@@ -162,21 +162,18 @@ class AnimeLibraryController extends LibraryController {
   ) async {
     final tag = action == 'tag' ? await requestLibraryTag(context) : null;
     if (action == 'tag' && tag == null) return;
-    for (final entry
-        in library.entries.where((entry) => ids.contains(entry.id)).toList()) {
-      if (action == 'delete') {
-        await library.remove(entry.id);
-      } else {
-        final json = entry.toJson()
-          ..['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
-        if (action == 'tag') {
-          json['tags'] = {...entry.tags, tag!}.toList();
-        } else {
-          json['status'] = action;
-        }
-        await library.save(AnimeEntry.fromJson(json));
-      }
-    }
+    if (action == 'delete') return library.removeAll(ids);
+    final now = DateTime.now();
+    await library.saveAll([
+      for (final entry in library.entries.where((e) => ids.contains(e.id)))
+        action == 'tag'
+            ? AnimeEntry.fromJson(
+                entry.toJson()
+                  ..['tags'] = {...entry.tags, tag!}.toList()
+                  ..['updatedAt'] = now.millisecondsSinceEpoch,
+              )
+            : entry.withStatus(AnimeStatus.values.byName(action), now: now),
+    ]);
   }
 
   Future<void> _export(BuildContext context, bool csv) async {
@@ -273,13 +270,16 @@ class AnimeLibraryController extends LibraryController {
                     child: Text('No deleted titles.'),
                   ),
                 ...library.trash.map(
-                  (entry) => ListTile(
-                    title: Text(entry.title),
-                    subtitle: Text(entry.progressLabel),
+                  (item) => ListTile(
+                    title: Text(item.entry.title),
+                    subtitle: Text(item.entry.progressLabel),
                     trailing: TextButton(
                       onPressed: library.busy
                           ? null
-                          : () => library.restore(entry.id),
+                          : () => _restore(
+                              ScaffoldMessenger.of(context),
+                              item.id,
+                            ),
                       child: const Text('Restore'),
                     ),
                   ),
@@ -291,6 +291,26 @@ class AnimeLibraryController extends LibraryController {
       ),
     ),
   ];
+
+  /// [messenger] is looked up beforehand: by the time Undo is tapped, the row
+  /// it came from may be gone.
+  Future<void> _restore(
+    ScaffoldMessengerState messenger,
+    String trashId,
+  ) async {
+    try {
+      await library.restore(trashId);
+    } catch (e) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            e is FormatException ? e.message : 'Could not restore this anime. Free some space and try again.',
+          ),
+        ),
+      );
+    }
+  }
 
   /// Imported titles share one update time; their own dates order them.
   static int _byActivity(AnimeEntry a, AnimeEntry b) {
@@ -402,6 +422,7 @@ class AnimeLibraryController extends LibraryController {
                         ..['updatedAt'] = DateTime.now().millisecondsSinceEpoch,
                     ),
                   ),
+                  halfStars: true,
                 ),
               ),
               LibraryAction(
@@ -432,25 +453,22 @@ class AnimeLibraryController extends LibraryController {
                   'Move to ${shelf.label}',
                   Icons.drive_file_move_outline,
                   (_) => library.save(
-                    AnimeEntry.fromJson(
-                      entry.toJson()
-                        ..['status'] = shelf.id
-                        ..['updatedAt'] = DateTime.now().millisecondsSinceEpoch,
-                    ),
+                    entry.withStatus(AnimeStatus.values.byName(shelf.id)),
                   ),
                 ),
               ),
               LibraryAction('delete', 'Delete title', Icons.delete_outline, (
                 context,
               ) async {
-                await library.remove(entry.id);
+                final trashId = await library.remove(entry.id);
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(
                     SnackBar(
                       content: Text('${entry.title} moved to trash.'),
                       action: SnackBarAction(
                         label: 'Undo',
-                        onPressed: () => library.restore(entry.id),
+                        onPressed: () => _restore(messenger, trashId),
                       ),
                     ),
                   );

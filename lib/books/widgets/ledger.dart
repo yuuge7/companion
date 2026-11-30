@@ -236,7 +236,7 @@ class StarRating extends StatelessWidget {
       children: [
         SharedStarRating(
           value: value ?? 0,
-          onChanged: (rating) => onChanged(rating == 0 ? null : rating),
+          onChanged: (rating) => onChanged(rating == 0 ? null : rating.toInt()),
           size: 26,
           filledColor: c.ink,
           emptyColor: c.inkFaint,

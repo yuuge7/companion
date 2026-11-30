@@ -71,9 +71,10 @@ object Backups {
             .getString("flutter.film-entries-v1", "[]"))
     }
     @Synchronized fun write(context: Context) {
+        val p = prefs(context)
         var created: Uri? = null
+        val name = "screen-companion-auto-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.json"
         try {
-            val p = prefs(context)
             val tree = Uri.parse(requireNotNull(p.getString("folder", null)))
             val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             val entries = entries(context)
@@ -83,7 +84,6 @@ object Backups {
                     timeZone = java.util.TimeZone.getTimeZone("UTC")
                 }.format(java.util.Date())).put("appVersion", version)
                 .put("count", entries.length()).put("entries", entries).toString(2)
-            val name = "screen-companion-auto-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.json"
             created = requireNotNull(DocumentsContract.createDocument(context.contentResolver, root, "application/json", name))
             context.contentResolver.openOutputStream(created, "wt").use { stream ->
                 requireNotNull(stream).write(content.toByteArray(Charsets.UTF_8))
@@ -91,6 +91,18 @@ object Backups {
             // Do not prune until the new backup can be read back intact.
             val verified = context.contentResolver.openInputStream(created).use { requireNotNull(it).bufferedReader().readText() }
             check(verified == content)
+            p.edit().putLong("lastBackup", System.currentTimeMillis()).remove("error").commit()
+        } catch (e: Exception) {
+            NativeDiagnostics.record(context, e, "backup write")
+            // Failed writes never count as a backup and never displace an older one.
+            created?.let { try { DocumentsContract.deleteDocument(context.contentResolver, it) } catch (_: Exception) { } }
+            p.edit().putString("error", "Backup failed. Reconnect the folder or free some space.").commit()
+            throw e
+        }
+        // The new file is verified and safe from here on. A cleanup problem must
+        // never delete it or report the backup as failed.
+        try {
+            val tree = Uri.parse(requireNotNull(p.getString("folder", null)))
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             val owned = mutableListOf<Pair<String, String>>()
             context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -101,16 +113,13 @@ object Backups {
                         owned.add(n to cursor.getString(0))
                 }
             }
-            for ((_, id) in owned.sortedByDescending { it.first }.drop(3)) {
+            // Keep the file just verified even if the device clock moved back.
+            for ((_, id) in owned.filter { it.first != name }.sortedByDescending { it.first }.drop(2)) {
                 check(DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)))
             }
-            p.edit().putLong("lastBackup", System.currentTimeMillis()).remove("error").commit()
         } catch (e: Exception) {
-            NativeDiagnostics.record(context, e, "backup write")
-            // Failed writes never count as a backup and never displace an older one.
-            created?.let { try { DocumentsContract.deleteDocument(context.contentResolver, it) } catch (_: Exception) { } }
-            prefs(context).edit().putString("error", "Backup failed. Reconnect the folder or free some space.").commit()
-            throw e
+            NativeDiagnostics.record(context, e, "backup retention")
+            p.edit().putString("error", "Backup saved. Some older automatic backups could not be removed.").commit()
         }
     }
 }

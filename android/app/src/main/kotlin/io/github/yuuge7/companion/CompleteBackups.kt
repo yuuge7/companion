@@ -128,7 +128,9 @@ object CompleteBackups {
                     }
                 }
                 override fun error(code: String, message: String?, details: Any?) {
-                    finish("Could not prepare the complete backup. Resolve any library recovery or save errors, then try again.")
+                    // Dart explains problems the user can act on, such as the size limit.
+                    finish(if (code == "backup_invalid" && message != null) message
+                        else "Could not prepare the complete backup. Resolve any library recovery or save errors, then try again.")
                 }
                 override fun notImplemented() { finish("Open Companion and try Back up now.") }
             })

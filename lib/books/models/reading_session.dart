@@ -34,12 +34,13 @@ class ProgressEntry {
   final int page;
   final int? fromPage;
   Map<String, dynamic> toJson() => {
-    'date': date.toIso8601String(),
+    'date': date.toUtc().toIso8601String(),
     'page': page,
     'fromPage': fromPage,
   };
   factory ProgressEntry.fromJson(Map<String, dynamic> json) => ProgressEntry(
-    date: parseStoredDate(json['date'] as String),
+    // Older entries have no offset and are read as local time.
+    date: parseStoredDate(json['date'] as String).toLocal(),
     page: json['page'] as int,
     fromPage: json['fromPage'] as int?,
   );

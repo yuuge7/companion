@@ -2,10 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/atomic_file.dart';
 import 'anime_backup.dart';
 import 'anime_entry.dart';
+
+/// One deletion. The same anime can be in the trash more than once, so each
+/// item has its own [id].
+class AnimeTrashItem {
+  const AnimeTrashItem(this.id, this.entry);
+  final String id;
+  final AnimeEntry entry;
+}
 
 class AnimeLibrary extends ChangeNotifier {
   AnimeLibrary(this.directory);
@@ -17,8 +26,18 @@ class AnimeLibrary extends ChangeNotifier {
   String? error;
   Future<void> _writes = Future.value();
   List<AnimeEntry> get entries => List.unmodifiable(_entries);
-  List<AnimeEntry> get trash =>
-      _trash.map((e) => AnimeEntry.fromJson(e['entry'])).toList();
+  List<AnimeTrashItem> get trash => [
+    for (final row in _trash)
+      AnimeTrashItem(
+        row['trashId'] as String,
+        AnimeEntry.fromJson(row['entry']),
+      ),
+  ];
+  static Map<String, dynamic> _trashRow(AnimeEntry entry) => {
+    'trashId': const Uuid().v4(),
+    'entry': entry.toJson(),
+    'deletedAt': DateTime.now().millisecondsSinceEpoch,
+  };
   bool get hasSnapshot => _snapshot != null;
   File get _file => File('${directory.path}/anime-v1.json');
   File get _previous => File('${directory.path}/anime-v1.previous.json');
@@ -76,7 +95,10 @@ class AnimeLibrary extends ChangeNotifier {
           if (row['deletedAt'] is! int) {
             throw const FormatException('Invalid trash date.');
           }
+          final id = row['trashId'];
           return <String, dynamic>{
+            // Trash saved by older versions has no id of its own.
+            'trashId': id is String && id.isNotEmpty ? id : const Uuid().v4(),
             'entry': entry.toJson(),
             'deletedAt': row['deletedAt'],
           };
@@ -122,12 +144,14 @@ class AnimeLibrary extends ChangeNotifier {
         error = null;
         loadFailed = false;
         recovered = false;
-      } catch (_) {
+      } catch (e) {
         _entries = before;
         _trash = oldTrash;
         _snapshot = oldSnapshot;
-        error =
-            'Anime changes could not be saved. Free some space and try again.';
+        // A refused change has its own message and is not a storage problem.
+        if (e is! FormatException) {
+          error = 'Anime changes could not be saved. Free some space and try again.';
+        }
         rethrow;
       } finally {
         busy = false;
@@ -138,34 +162,48 @@ class AnimeLibrary extends ChangeNotifier {
     return operation;
   }
 
-  Future<void> save(AnimeEntry entry) => _change(() {
+  Future<void> save(AnimeEntry entry) => saveAll([entry]);
+
+  /// Saves every entry in one write, or none of them.
+  Future<void> saveAll(Iterable<AnimeEntry> entries) => _change(() {
     if (loadFailed) {
       throw const FormatException('Recover the saved library first.');
     }
-    final validated = AnimeEntry.fromJson(entry.toJson());
-    final index = _entries.indexWhere((e) => e.id == entry.id);
-    _entries = [..._entries];
-    if (index < 0) {
-      _entries.add(validated);
-    } else {
-      _entries[index] = validated;
+    final next = {for (final entry in _entries) entry.id: entry};
+    for (final entry in entries) {
+      next[entry.id] = AnimeEntry.fromJson(entry.toJson());
     }
+    _entries = next.values.toList();
   });
-  Future<void> remove(String id) => _change(() {
-    final entry = _entries.firstWhere((e) => e.id == id);
+
+  /// Returns the new trash item's id, for [restore].
+  Future<String> remove(String id) async {
+    late String trashId;
+    await _change(() {
+      final row = _trashRow(_entries.firstWhere((e) => e.id == id));
+      trashId = row['trashId'] as String;
+      _trash = [..._trash, row];
+      _entries = _entries.where((e) => e.id != id).toList();
+    });
+    return trashId;
+  }
+
+  Future<void> removeAll(Set<String> ids) => _change(() {
     _trash = [
       ..._trash,
-      {
-        'entry': entry.toJson(),
-        'deletedAt': DateTime.now().millisecondsSinceEpoch,
-      },
+      ..._entries.where((e) => ids.contains(e.id)).map(_trashRow),
     ];
-    _entries = _entries.where((e) => e.id != id).toList();
+    _entries = _entries.where((e) => !ids.contains(e.id)).toList();
   });
-  Future<void> restore(String id) => _change(() {
-    final row = _trash.firstWhere((e) => e['entry']['id'] == id);
+
+  /// Restores exactly the trash item [trashId].
+  Future<void> restore(String trashId) => _change(() {
+    final row = _trash.where((e) => e['trashId'] == trashId).firstOrNull;
+    if (row == null) {
+      throw const FormatException('This anime is no longer in the trash.');
+    }
     final entry = AnimeEntry.fromJson(row['entry']);
-    if (_entries.any((e) => e.id == id)) {
+    if (_entries.any((e) => e.id == entry.id)) {
       throw const FormatException('This anime is already in the library.');
     }
     _entries = [..._entries, entry];
@@ -177,15 +215,7 @@ class AnimeLibrary extends ChangeNotifier {
   }) => _change(() {
     _snapshot = _entries.toList();
     if (replace) {
-      _trash = [
-        ..._trash,
-        ..._entries.map(
-          (e) => {
-            'entry': e.toJson(),
-            'deletedAt': DateTime.now().millisecondsSinceEpoch,
-          },
-        ),
-      ];
+      _trash = [..._trash, ..._entries.map(_trashRow)];
       _entries = incoming.toList();
     } else {
       final merged = _entries.toList();

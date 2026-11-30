@@ -227,10 +227,10 @@ void main() {
           library.save(entry.withProgress(2)),
         ]);
         expect(library.entries.single.currentEpisode, 2);
-        await library.remove(entry.id);
+        final trashId = await library.remove(entry.id);
         expect(library.entries, isEmpty);
-        expect(library.trash.single.currentEpisode, 2);
-        await library.restore(entry.id);
+        expect(library.trash.single.entry.currentEpisode, 2);
+        await library.restore(trashId);
         final restarted = AnimeLibrary(directory);
         await restarted.load();
         expect(
@@ -271,7 +271,7 @@ void main() {
         await library.importEntries([
           AnimeEntry(title: 'Replacement'),
         ], replace: true);
-        expect(library.trash.single.title, 'Same');
+        expect(library.trash.single.entry.title, 'Same');
         await library.restoreSnapshot();
         expect(library.entries.single.currentEpisode, 7);
         await library.restoreSnapshot();

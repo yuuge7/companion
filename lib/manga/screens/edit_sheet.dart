@@ -26,7 +26,7 @@ Future<MangaEntry?> showEditSheet(
     final editor = GlobalKey<_EditSheetState>();
     return Navigator.of(context).push<MangaEntry>(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
+        builder: (context) => Scaffold(
           appBar: libraryEditorBar(
             context,
             initial == null ? 'Add manga' : 'Edit manga',
@@ -161,7 +161,7 @@ class _EditSheetState extends State<_EditSheet> {
       widget.state.findDuplicate(_title.text, exceptId: widget.initial?.id);
 
   void _save() {
-    if (!_form.currentState!.validate()) return;
+    if (!validateLibraryForm(_form)) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
       setState(() => _error = 'Give the title a name so you can find it.');
@@ -169,11 +169,15 @@ class _EditSheetState extends State<_EditSheet> {
     }
     final now = DateTime.now().millisecondsSinceEpoch;
     final chapter = int.tryParse(_currentCh.text.trim()) ?? 0;
-    final total = int.tryParse(_totalCh.text.trim());
-    final volumeText = int.tryParse(_currentVol.text.trim()) ?? 0;
-    final volume = volumeText < 0 ? 0 : volumeText;
-    final totalVolumesText = int.tryParse(_totalVol.text.trim()) ?? 0;
-    final totalVolumes = totalVolumesText > 0 ? totalVolumesText : null;
+    final volume = int.tryParse(_currentVol.text.trim()) ?? 0;
+    // A total of 0 means the same as leaving it blank.
+    int? positive(TextEditingController field) =>
+        switch (int.tryParse(field.text.trim())) {
+          final value? when value > 0 => value,
+          _ => null,
+        };
+    final total = positive(_totalCh);
+    final totalVolumes = positive(_totalVol);
     final rereads = int.tryParse(_rereads.text.trim()) ?? 0;
 
     final initial = widget.initial;
@@ -221,6 +225,14 @@ class _EditSheetState extends State<_EditSheet> {
             : entry.finishedAt,
       ),
     );
+  }
+
+  static String? _wholeNumber(String? raw) {
+    final text = raw?.trim() ?? '';
+    return text.isEmpty ||
+            (RegExp(r'^\d{1,6}$').hasMatch(text) && int.parse(text) <= 100000)
+        ? null
+        : 'Use a whole number from 0 to 100,000.';
   }
 
   static String _dateText(int? timestamp) {
@@ -294,18 +306,20 @@ class _EditSheetState extends State<_EditSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TextField(
+        TextFormField(
           controller: controller,
           autofocus: autofocus,
           keyboardType: keyboardType,
           textCapitalization: capitalization,
           onChanged: onChanged,
+          validator: numeric ? _wholeNumber : null,
           style: (numeric ? Type.numberSm.copyWith(fontSize: 15) : Type.body)
               .copyWith(color: t.ink),
           decoration: InputDecoration(
             labelText: label,
             hintText: hint,
             errorText: errorText,
+            errorMaxLines: 3,
           ),
         ),
       ],

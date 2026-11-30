@@ -180,6 +180,13 @@ class ShelfStore {
       if (directory == null) {
         await _prefs.setString('shelf-v2-test', raw);
       } else {
+        final current = File('${directory!.path}/shelf-v2.json');
+        if ((loadFailed || recovered) && await current.exists()) {
+          // Nothing may overwrite an unreadable shelf until it has been copied.
+          await current.copy(
+            '${current.path}.damaged-${DateTime.now().millisecondsSinceEpoch}',
+          );
+        }
         if (_raw != null && !loadFailed && !recovered) {
           final previous = File(
             '${directory!.path}/shelf-v2.previous.json.tmp',

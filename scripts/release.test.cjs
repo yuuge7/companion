@@ -14,7 +14,8 @@ function context(overrides = {}) {
       workflow_run: {
         id: 42, run_number: 1, run_attempt: 1, head_sha: sha, head_branch: 'main',
         path: '.github/workflows/ci.yml', conclusion: 'success', event: 'push',
-        repository: { full_name: 'owner/companion' }, ...overrides,
+        repository: { full_name: 'owner/companion' },
+        head_repository: { full_name: 'owner/companion' }, ...overrides,
       },
     },
   };
@@ -41,11 +42,15 @@ test('the app version follows the release plan and preserves CRLF', () => {
   assert.throws(() => updatePubspec('version: unknown\n', plan(1)));
 });
 
-test('source metadata is tied to the successful CI run, including fork PR runs', () => {
-  const preview = sourcePlan(context({ event: 'pull_request', head_branch: 'feature', run_attempt: 2 }));
-  assert.equal(preview.prerelease, true);
-  assert.equal(preview.artifact, 'Companion-unsigned-42-2');
-  for (const invalid of [{ conclusion: 'failure' }, { path: '.github/workflows/other.yml' },
+test('only successful CI runs of this repository\'s main branch can be released', () => {
+  assert.equal(sourcePlan(context({ run_attempt: 2 })).artifact, 'Companion-unsigned-42-2');
+  assert.equal(sourcePlan(context({ event: 'workflow_dispatch' })).sha, sha);
+  const fork = { head_repository: { full_name: 'attacker/companion' } };
+  for (const invalid of [{ event: 'pull_request', head_branch: 'feature' },
+    // A fork can name its branch main, so the event and repository both count.
+    { event: 'pull_request' }, { event: 'pull_request', ...fork }, fork,
+    { head_repository: null }, { event: 'workflow_dispatch', head_branch: 'feature' },
+    { conclusion: 'failure' }, { path: '.github/workflows/other.yml' },
     { repository: { full_name: 'attacker/fork' } }, { event: 'push', head_branch: 'feature' },
     { event: 'pull_request_target' }, { head_sha: '$(bad)' }, { id: -1 }, { run_attempt: 0 }]) {
     assert.throws(() => sourcePlan(context(invalid)));
@@ -69,7 +74,7 @@ test('changelogs use commit subjects, links, and the prior stable release', asyn
     requests.push(request);
     return { data: { commits: [{ sha, commit: { message: 'fix: restore [titles]\n\nLong explanation' } }] } };
   } } } };
-  const release = { ...plan(3), sha, prerelease: false };
+  const release = { ...plan(3), sha };
   const notes = await changelog(github, context(), release, [
     { tag_name: 'v1.2', draft: false, prerelease: false },
     { tag_name: 'v1.3', draft: false, prerelease: true },
@@ -79,8 +84,16 @@ test('changelogs use commit subjects, links, and the prior stable release', asyn
   assert.match(notes, /## Changelog/);
   assert(notes.includes('fix: restore \\[titles\\]'));
   assert(!notes.includes('Long explanation'));
-  await changelog(github, context(), { ...release, prerelease: true }, []);
-  assert.equal(requests[1].basehead, `main...${sha}`);
+  // Old pull request prereleases are skipped, so the first release lists everything.
+  github.rest.repos.listCommits = async request => {
+    requests.push(request);
+    return { data: [{ sha, commit: { message: 'feat: first release' } }] };
+  };
+  const first = await changelog(github, context(), release, [
+    { tag_name: 'v1.3', draft: false, prerelease: true },
+  ]);
+  assert.equal(requests[1].sha, sha);
+  assert(first.includes('feat: first release'));
 });
 
 test('an unpublished draft is recovered through the releases list', async () => {

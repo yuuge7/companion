@@ -21,6 +21,10 @@ class MangaStore {
   /// shows a recovery state for this instead of pretending the shelf is
   /// empty.
   bool loadFailed = false;
+
+  /// True when loading gave entries that shared an id new ones. Save the
+  /// loaded list so the home screen widget sees the same ids.
+  bool repairedIds = false;
   Future<void> _writes = Future.value();
   Future<void> settle() => _writes;
   Future<void> _write(Future<void> Function() action) {
@@ -34,6 +38,7 @@ class MangaStore {
 
   List<MangaEntry> load() {
     loadFailed = false;
+    repairedIds = false;
     final raw = _prefs.getString(key);
     if (raw == null) return [];
     try {
@@ -43,10 +48,13 @@ class MangaStore {
         loadFailed = true;
         return [];
       }
-      return decoded
+      final entries = decoded
           .whereType<Map<String, dynamic>>()
           .map(MangaEntry.fromJson)
           .toList();
+      final unique = MangaEntry.withUniqueIds(entries);
+      repairedIds = !identical(unique, entries);
+      return unique;
     } catch (_) {
       loadFailed = true;
       return [];
@@ -77,6 +85,9 @@ class MangaStore {
       if (!await _prefs.setString(key, raw)) {
         throw StateError('Manga could not be saved.');
       }
+      // Saved data is readable again; only the original damage is kept.
+      loadFailed = false;
+      repairedIds = false;
     });
   }
 
@@ -100,7 +111,7 @@ class MangaStore {
           .map(MangaEntry.fromJson)
           .where((e) => e.title.trim().isNotEmpty)
           .toList();
-      return entries;
+      return MangaEntry.withUniqueIds(entries);
     } catch (_) {
       return null;
     }

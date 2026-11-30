@@ -24,19 +24,23 @@ function updatePubspec(text, release) {
   return text.replace(/^version: [^\r\n]+/m, `version: ${release.versionName}+${release.versionCode}`);
 }
 
+// Only code already on this repository's main branch may reach the release key.
+// Checking an APK's package and version says nothing about what its code does.
 function sourcePlan(context) {
   const run = context.payload.workflow_run;
-  if (!run || run.repository?.full_name?.toLowerCase() !== `${context.repo.owner}/${context.repo.repo}`.toLowerCase()
+  const repository = `${context.repo.owner}/${context.repo.repo}`.toLowerCase();
+  if (!run || run.repository?.full_name?.toLowerCase() !== repository
+      || run.head_repository?.full_name?.toLowerCase() !== repository
       || run.path !== '.github/workflows/ci.yml' || run.conclusion !== 'success'
-      || !['push', 'pull_request', 'workflow_dispatch'].includes(run.event)
-      || (run.event !== 'pull_request' && run.head_branch !== 'main')
+      || !['push', 'workflow_dispatch'].includes(run.event)
+      || run.head_branch !== 'main'
       || !/^[a-f0-9]{40}$/.test(run.head_sha)
       || !Number.isSafeInteger(run.id) || run.id < 1
       || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
     throw new Error('Refusing to publish an unexpected source workflow run.');
   }
   return {
-    ...plan(run.run_number), sha: run.head_sha, prerelease: run.event === 'pull_request',
+    ...plan(run.run_number), sha: run.head_sha,
     artifact: `Companion-unsigned-${run.id}-${run.run_attempt}`,
   };
 }
@@ -79,10 +83,11 @@ function compareVersions(left, right) {
 }
 
 async function changelog(github, context, release, releases) {
+  // Older pull request builds were published as prereleases; skip those.
   const previous = releases.filter(item => !item.draft && !item.prerelease && versionParts(item.tag_name)
     && compareVersions(versionParts(item.tag_name), versionParts(release.tag)) < 0)
     .sort((a, b) => compareVersions(versionParts(b.tag_name), versionParts(a.tag_name)))[0];
-  const base = release.prerelease ? context.payload.repository.default_branch : previous?.tag_name;
+  const base = previous?.tag_name;
   const commits = [];
   for (let page = 1; ; page++) {
     const response = base
@@ -106,7 +111,7 @@ async function changelog(github, context, release, releases) {
   });
   return [
     `# ${release.title}`, '',
-    release.prerelease ? 'Pull request preview build.' : 'Android release.', '',
+    'Android release.', '',
     `Download \`${release.apk}\` for Android 7.0 (API 24) or newer.`,
     `App version: \`${release.versionName}+${release.versionCode}\`.`,
     `Source: [${release.sha.slice(0, 7)}](${url}/commit/${release.sha}).`, '',
@@ -135,7 +140,7 @@ async function publish({ github, context, core, directory }) {
   if (!existing) {
     existing = (await github.rest.repos.createRelease({
       ...repo, tag_name: release.tag, target_commitish: release.sha,
-      name: release.title, body, draft: true, prerelease: release.prerelease,
+      name: release.title, body, draft: true, prerelease: false,
     })).data;
   }
   for (const name of names) {
@@ -157,7 +162,7 @@ async function publish({ github, context, core, directory }) {
     && compareVersions(versionParts(item.tag_name), versionParts(release.tag)) > 0);
   await github.rest.repos.updateRelease({
     ...repo, release_id: existing.id, draft: false,
-    make_latest: release.prerelease || newerStable ? 'false' : 'true',
+    make_latest: newerStable ? 'false' : 'true',
   });
   core.notice(`Published ${release.title} with its APK, changelog and checksums.`);
 }

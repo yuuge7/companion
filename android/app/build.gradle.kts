@@ -48,6 +48,23 @@ android {
         }
     }
 
+    lint {
+        disable += listOf(
+            // Flutter writes the ignored local.properties file itself.
+            "PropertyEscape",
+            // Backup and widget state must be on disk before work continues.
+            "ApplySharedPref",
+            // Newer widget and Back attributes are safely ignored by older Android.
+            "UnusedAttribute",
+            // Plain Android APIs are clear enough here without another dependency.
+            "UseKtx",
+            // Widgets draw their own background and at most five fixed rows.
+            "NestedWeights", "Overdraw",
+            // The PNG launcher icons are only a fallback for the XML icon.
+            "IconLauncherShape", "IconXmlAndPng",
+        )
+    }
+
     buildTypes {
         release {
             // Falls back to debug signing when key.properties is absent (e.g. fresh clone).
