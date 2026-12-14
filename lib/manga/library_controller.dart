@@ -295,9 +295,25 @@ class MangaLibraryController extends LibraryController {
                   halfStars: true,
                 ),
               ),
-              LibraryAction('reread', 'Start reread', Icons.replay, (_) async {
-                await state.startReread(entry.id);
-              }),
+              // Starting over resets progress, so it is only offered for a
+              // finished title, and can be taken back.
+              if (entry.status == ShelfStatus.read || entry.isDone)
+                LibraryAction('reread', 'Start reread', Icons.replay, (
+                  context,
+                ) async {
+                  final before = await state.startReread(entry.id);
+                  if (before != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Started rereading ${entry.title}.'),
+                        action: SnackBarAction(
+                          label: 'Undo',
+                          onPressed: () => state.update(before),
+                        ),
+                      ),
+                    );
+                  }
+                }),
               if (entry.readUrl.isNotEmpty)
                 LibraryAction('link', 'Open reading link', Icons.open_in_new, (
                   _,

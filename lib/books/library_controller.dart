@@ -135,8 +135,10 @@ class BookLibraryController extends LibraryController {
     ),
   );
   Future<void> _export(BuildContext context, String format) async {
-    final saved = await ExportService(library.storage)
-        .export(library.allBooks, format);
+    // Only the complete backup carries trash, as in Backups & files.
+    final saved = await ExportService(
+      library.storage,
+    ).export(format == 'bcbackup' ? library.allBooks : library.books, format);
     if (saved != null && context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Saved $saved')));
@@ -207,13 +209,22 @@ class BookLibraryController extends LibraryController {
       if (tag != null) await _check(library.bulk(ids, tag: tag));
       return;
     }
+    final status = action == 'delete' ? null : BookStatus.values.byName(action);
+    final messenger = ScaffoldMessenger.of(context);
+    final previous = status == null
+        ? const <Book>[]
+        : library.currentReadsRemovedBy(ids, status);
     await _check(
-      library.bulk(
-        ids,
-        deleted: action == 'delete',
-        status: action == 'delete' ? null : BookStatus.values.byName(action),
-      ),
+      library.bulk(ids, deleted: action == 'delete', status: status),
     );
+    showCurrentReadsRemoved(messenger, library, previous);
+  }
+
+  Future<void> _move(BuildContext context, Book book, BookStatus status) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final previous = library.currentReadsRemovedBy([book.id], status);
+    await _check(library.setStatus(book, status));
+    showCurrentReadsRemoved(messenger, library, previous);
   }
 
   @override
@@ -316,16 +327,17 @@ class BookLibraryController extends LibraryController {
             (context) =>
                 openLibraryPage(context, BookDetailScreen(bookId: book.id)),
           ),
-          ...shelves.map(
-            (shelf) => LibraryAction(
-              shelf.id,
-              'Move to ${shelf.label}',
-              Icons.drive_file_move_outline,
-              (_) => _check(
-                library.setStatus(book, BookStatus.values.byName(shelf.id)),
+          ...shelves
+              .where((shelf) => shelf.id != book.status.name)
+              .map(
+                (shelf) => LibraryAction(
+                  shelf.id,
+                  'Move to ${shelf.label}',
+                  Icons.drive_file_move_outline,
+                  (context) =>
+                      _move(context, book, BookStatus.values.byName(shelf.id)),
+                ),
               ),
-            ),
-          ),
           LibraryAction('delete', 'Delete title', Icons.delete_outline, (
             context,
           ) async {

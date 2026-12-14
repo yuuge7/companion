@@ -114,7 +114,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                 .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
                 .toList(),
             onChanged: (s) {
-              if (s != null) unawaited(library.setStatus(book, s));
+              if (s != null) unawaited(_move(context, library, book, s));
             },
           ),
           const SizedBox(height: Space.block),
@@ -165,6 +165,19 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _move(
+    BuildContext context,
+    LibraryModel library,
+    Book book,
+    BookStatus status,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final previous = library.currentReadsRemovedBy([book.id], status);
+    if (await library.setStatus(book, status)) {
+      showCurrentReadsRemoved(messenger, library, previous);
+    }
   }
 
   Future<void> _confirmDelete(BuildContext context, Book book) async {
@@ -429,7 +442,7 @@ class _OpenRead extends StatelessWidget {
             context: context,
             initialDate: today,
             firstDate: firstSelectable,
-            lastDate: today.add(const Duration(days: 1)),
+            lastDate: today,
             helpText: session.precision == DatePrecision.approximate
                 ? 'Finished — any day that month'
                 : 'Finished on',
@@ -509,7 +522,7 @@ class _ClosedRead extends StatelessWidget {
       context: context,
       initialDate: today,
       firstDate: DateTime(1900),
-      lastDate: today.add(const Duration(days: 1)),
+      lastDate: today,
       helpText: 'Started on',
     );
     if (picked == null) return;

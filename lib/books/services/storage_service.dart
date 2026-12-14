@@ -98,7 +98,14 @@ class StorageService {
         changed = true;
         continue;
       }
-      final prepared = await prepareCover(book);
+      // One unreadable cover must not lock the whole library.
+      Book prepared;
+      try {
+        prepared = await prepareCover(book);
+      } catch (e) {
+        await logError('cover_load', e);
+        prepared = book;
+      }
       changed = changed || prepared.coverImagePath != book.coverImagePath;
       migrated.add(prepared);
     }
@@ -494,7 +501,7 @@ class StorageService {
     }
     final bytes = await source.readAsBytes();
     if (path.toLowerCase().endsWith('.csv')) {
-      return ImportData(parseGoodreads(utf8.decode(bytes)));
+      return ImportData(parseGoodreads(decodeCsvText(bytes)));
     }
     if (bytes.length >= 2 && bytes[0] == 80 && bytes[1] == 75) {
       return decodeBackup(bytes);
@@ -582,6 +589,23 @@ class StorageService {
       );
     } catch (_) {
       /* Logging must never prevent recovery. */
+    }
+  }
+
+  /// CSV files saved by spreadsheet apps on Windows are often not UTF-8.
+  static String decodeCsvText(List<int> bytes) {
+    var start = 0;
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xEF &&
+        bytes[1] == 0xBB &&
+        bytes[2] == 0xBF) {
+      start = 3;
+    }
+    final body = bytes.sublist(start);
+    try {
+      return utf8.decode(body);
+    } on FormatException {
+      return latin1.decode(body);
     }
   }
 

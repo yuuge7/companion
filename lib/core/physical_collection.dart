@@ -22,13 +22,34 @@ class PhysicalCollection {
   final String shelf, borrowedFrom, lentTo;
   final int? totalVolumes;
   final List<int> volumes;
+  static const maxVolumes = 10000;
+  static bool isValidTotal(int? total) =>
+      total != null && total >= 1 && total <= maxVolumes;
+
+  /// Never builds the range: cost depends on [volumes] only.
+  bool get hasMissingVolumes {
+    final total = totalVolumes;
+    if (total == null || total < 1) return false;
+    final cap = total > maxVolumes ? maxVolumes : total;
+    return volumes.where((v) => v >= 1 && v <= cap).toSet().length < cap;
+  }
+
   List<int> get missingVolumes {
-    if (totalVolumes == null) return const [];
+    final total = totalVolumes;
+    if (total == null) return const [];
+    // Defensive cap: a huge total must never materialise millions of numbers.
+    final cap = total > maxVolumes ? maxVolumes : total;
     final present = volumes.toSet();
     return [
-      for (var i = 1; i <= totalVolumes!; i++)
+      for (var i = 1; i <= cap; i++)
         if (!present.contains(i)) i,
     ];
+  }
+
+  /// At most [limit] missing volume numbers, with '…' when there are more.
+  String missingPreview(int limit) {
+    final missing = missingVolumes;
+    return '${missing.take(limit).join(', ')}${missing.length > limit ? '…' : ''}';
   }
 
   bool get isTracked =>
@@ -59,7 +80,11 @@ class PhysicalCollection {
     shelf: shelf ?? this.shelf,
     borrowedFrom: borrowedFrom ?? this.borrowedFrom,
     lentTo: lentTo ?? this.lentTo,
-    totalVolumes: clearTotal ? null : totalVolumes ?? this.totalVolumes,
+    totalVolumes: clearTotal
+        ? null
+        : isValidTotal(totalVolumes)
+        ? totalVolumes
+        : this.totalVolumes,
     volumes: List.unmodifiable(volumes ?? this.volumes),
   );
 

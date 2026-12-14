@@ -45,20 +45,32 @@ class ThemeNotifier extends ChangeNotifier {
         /* Tests / other hosts. */
       }
       final p = await storage.loadSettings();
-      mode = ThemeMode.values.byName(p['theme'] as String? ?? 'system');
+      // Each value is read on its own, so one unknown value falls back to its
+      // default without losing the others.
+      final theme = p['theme'];
+      mode =
+          (theme is String ? ThemeMode.values.asNameMap()[theme] : null) ??
+          ThemeMode.system;
       securePreview = p['securePreview'] == true;
       // Without a saved value, keep Android's copy so the lock never turns
       // itself off.
       if (p['appLock'] case final bool saved) appLock = saved;
       dynamicColor = p['dynamicColor'] == true;
       autoSnapshots = p['autoSnapshots'] != false;
-      defaultPrecision = DatePrecision.values.byName(
-        p['defaultPrecision'] as String? ?? 'exact',
-      );
+      final precision = p['defaultPrecision'];
+      defaultPrecision =
+          (precision is String
+              ? DatePrecision.values.asNameMap()[precision]
+              : null) ??
+          DatePrecision.exact;
       firstDayOfWeek = p['firstDayOfWeek'] == 0 ? 0 : 1;
-      goalYear = p['goalYear'] as int? ?? DateTime.now().year;
-      goalTarget = p['goalTarget'] as int? ?? 12;
-      goalUnit = p['goalUnit'] as String? ?? 'books';
+      final year = p['goalYear'];
+      goalYear = year is int && year >= 1900 && year <= 9999
+          ? year
+          : DateTime.now().year;
+      final target = p['goalTarget'];
+      goalTarget = target is int && target >= 1 ? target : 12;
+      goalUnit = p['goalUnit'] == 'pages' ? 'pages' : 'books';
       await applyPrivacy();
     } catch (e) {
       error =

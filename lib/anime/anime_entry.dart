@@ -99,22 +99,9 @@ class AnimeEntry {
   String get identity =>
       '${title.trim().toLowerCase()}|${animeFormat.name}|${year ?? ""}';
 
-  AnimeEntry? importMatch(List<AnimeEntry> existing) {
-    final exact = existing.where((e) => e.id == id).firstOrNull;
-    if (exact != null) return exact;
-    final sameIdentity = existing
-        .where((e) => e.identity == identity)
-        .firstOrNull;
-    if (sameIdentity != null) return sameIdentity;
-    if (!fromAnimePlanetExport) return null;
-    // AP lacks format/year. Only match an existing title when it is unambiguous.
-    final sameTitle = existing
-        .where(
-          (e) => e.title.trim().toLowerCase() == title.trim().toLowerCase(),
-        )
-        .toList();
-    return sameTitle.length == 1 ? sameTitle.single : null;
-  }
+  /// For many rows, build one [AnimeImportIndex] instead.
+  AnimeEntry? importMatch(List<AnimeEntry> existing) =>
+      AnimeImportIndex(existing).match(this);
 
   /// Whether merging should apply this entry to its match, [previous].
   bool importUpdates(AnimeEntry previous) {
@@ -368,5 +355,73 @@ class AnimeEntry {
       fromAnimePlanetExport: fromAnimePlanetExport,
       legacyDates: legacyDates,
     );
+  }
+}
+
+/// Finds [AnimeEntry.importMatch] matches for many incoming rows without
+/// scanning the whole library for each one. [entries] may change as rows are
+/// merged: use [add] and [replace].
+class AnimeImportIndex {
+  AnimeImportIndex(Iterable<AnimeEntry> entries) {
+    entries.forEach(add);
+  }
+  final entries = <AnimeEntry>[];
+  // Positions in [entries], in order, so the first match is the same one.
+  final _byId = <String, List<int>>{};
+  final _byIdentity = <String, List<int>>{};
+  final _byTitle = <String, List<int>>{};
+
+  static String _title(AnimeEntry entry) => entry.title.trim().toLowerCase();
+
+  /// The position of [entry]'s match in [entries], or -1.
+  int matchIndex(AnimeEntry entry) {
+    final exact = _byId[entry.id];
+    if (exact != null) return exact.first;
+    final sameIdentity = _byIdentity[entry.identity];
+    if (sameIdentity != null) return sameIdentity.first;
+    if (!entry.fromAnimePlanetExport) return -1;
+    // AP lacks format/year. Only match an existing title when it is unambiguous.
+    final sameTitle = _byTitle[_title(entry)];
+    return sameTitle != null && sameTitle.length == 1 ? sameTitle.single : -1;
+  }
+
+  AnimeEntry? match(AnimeEntry entry) {
+    final index = matchIndex(entry);
+    return index < 0 ? null : entries[index];
+  }
+
+  void add(AnimeEntry entry) {
+    entries.add(entry);
+    _link(entries.length - 1, entry);
+  }
+
+  void replace(int index, AnimeEntry entry) {
+    _unlink(index, entries[index]);
+    entries[index] = entry;
+    _link(index, entry);
+  }
+
+  Iterable<(Map<String, List<int>>, String)> _keys(AnimeEntry entry) => [
+    (_byId, entry.id),
+    (_byIdentity, entry.identity),
+    (_byTitle, _title(entry)),
+  ];
+
+  void _link(int index, AnimeEntry entry) {
+    for (final (map, key) in _keys(entry)) {
+      final positions = map.putIfAbsent(key, () => []);
+      var at = positions.length;
+      while (at > 0 && positions[at - 1] > index) {
+        at--;
+      }
+      positions.insert(at, index);
+    }
+  }
+
+  void _unlink(int index, AnimeEntry entry) {
+    for (final (map, key) in _keys(entry)) {
+      final positions = map[key]!..remove(index);
+      if (positions.isEmpty) map.remove(key);
+    }
   }
 }

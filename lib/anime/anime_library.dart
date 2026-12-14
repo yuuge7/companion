@@ -218,19 +218,16 @@ class AnimeLibrary extends ChangeNotifier {
       _trash = [..._trash, ..._entries.map(_trashRow)];
       _entries = incoming.toList();
     } else {
-      final merged = _entries.toList();
+      final merged = AnimeImportIndex(_entries);
       for (final entry in incoming) {
-        final previous = entry.importMatch(merged);
-        final index = previous == null
-            ? -1
-            : merged.indexWhere((e) => e.id == previous.id);
+        final index = merged.matchIndex(entry);
         if (index < 0) {
           merged.add(entry);
-        } else if (entry.importUpdates(merged[index])) {
-          merged[index] = entry.importOver(merged[index]);
+        } else if (entry.importUpdates(merged.entries[index])) {
+          merged.replace(index, entry.importOver(merged.entries[index]));
         }
       }
-      _entries = merged;
+      _entries = merged.entries;
     }
   });
   Future<void> restoreSnapshot() => _change(() {

@@ -145,7 +145,8 @@ def main():
     threading.Thread(target=reader, daemon=True).start()
     passed = False
     deadline = time.monotonic() + 900
-    log = root / "tool/native-backup-test.log"
+    log = root / "build/native-backup-test.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w", encoding="utf-8") as output:
         while time.monotonic() < deadline:
             try:

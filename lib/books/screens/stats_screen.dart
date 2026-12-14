@@ -19,83 +19,21 @@ class StatsScreen extends StatefulWidget {
 class _StatsScreenState extends State<StatsScreen> {
   int? _year = DateTime.now().year;
   Future<void> _goal(ThemeNotifier prefs) async {
-    final target = TextEditingController(text: '${prefs.goalTarget}');
-    final year = TextEditingController(text: '${prefs.goalYear}');
-    var unit = prefs.goalUnit;
-    final form = GlobalKey<FormState>();
-    final save = await showDialog<bool>(
+    final goal = await showDialog<_Goal>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: const Text('Yearly reading goal'),
-          scrollable: true,
-          content: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: year,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Year'),
-                  validator: (v) =>
-                      int.tryParse(v ?? '') == null ||
-                          int.parse(v!) < 1900 ||
-                          int.parse(v) > 9999
-                      ? 'Enter a year from 1900 to 9999.'
-                      : null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: unit,
-                  decoration: const InputDecoration(labelText: 'Count'),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'books',
-                      child: Text('Completed reads'),
-                    ),
-                    DropdownMenuItem(value: 'pages', child: Text('Pages')),
-                  ],
-                  onChanged: (v) => update(() => unit = v!),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: target,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Target'),
-                  validator: (v) =>
-                      int.tryParse(v ?? '') == null || int.parse(v!) <= 0
-                      ? 'Use a positive whole number.'
-                      : null,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (form.currentState!.validate()) Navigator.pop(ctx, true);
-              },
-              child: const Text('Save goal'),
-            ),
-          ],
-        ),
+      builder: (_) => _GoalDialog(
+        year: prefs.goalYear,
+        target: prefs.goalTarget,
+        unit: prefs.goalUnit,
       ),
     );
-    if (save == true) {
+    if (goal != null) {
       await prefs.update({
-        'goalYear': int.parse(year.text),
-        'goalTarget': int.parse(target.text),
-        'goalUnit': unit,
+        'goalYear': goal.year,
+        'goalTarget': goal.target,
+        'goalUnit': goal.unit,
       });
     }
-    target.dispose();
-    year.dispose();
   }
 
   @override
@@ -182,7 +120,11 @@ class _StatsScreenState extends State<StatsScreen> {
             '$done / ${prefs.goalTarget} ${prefs.goalUnit == 'books' ? 'reads' : 'pages'} · $status',
           ),
           const SizedBox(height: 12),
-          LinearProgressIndicator(value: (done / prefs.goalTarget).clamp(0, 1)),
+          LinearProgressIndicator(
+            value: prefs.goalTarget <= 0
+                ? 0
+                : (done / prefs.goalTarget).clamp(0.0, 1.0),
+          ),
           const SizedBox(height: 24),
           const SectionHeading('reading rhythm'),
           const SizedBox(height: 12),
@@ -238,6 +180,100 @@ class _StatsScreenState extends State<StatsScreen> {
       ),
     );
   }
+}
+
+typedef _Goal = ({int year, int target, String unit});
+
+/// Owns its fields, so they are disposed only after the dialog route is gone.
+class _GoalDialog extends StatefulWidget {
+  const _GoalDialog({
+    required this.year,
+    required this.target,
+    required this.unit,
+  });
+  final int year, target;
+  final String unit;
+  @override
+  State<_GoalDialog> createState() => _GoalDialogState();
+}
+
+class _GoalDialogState extends State<_GoalDialog> {
+  late final _target = TextEditingController(text: '${widget.target}');
+  late final _year = TextEditingController(text: '${widget.year}');
+  late var _unit = widget.unit;
+  final _form = GlobalKey<FormState>();
+  @override
+  void dispose() {
+    _target.dispose();
+    _year.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Yearly reading goal'),
+    scrollable: true,
+    content: Form(
+      key: _form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextFormField(
+            controller: _year,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Year'),
+            validator: (v) {
+              final year = int.tryParse(v ?? '');
+              return year == null || year < 1900 || year > 9999
+                  ? 'Enter a year from 1900 to 9999.'
+                  : null;
+            },
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _unit,
+            decoration: const InputDecoration(labelText: 'Count'),
+            items: const [
+              DropdownMenuItem(value: 'books', child: Text('Completed reads')),
+              DropdownMenuItem(value: 'pages', child: Text('Pages')),
+            ],
+            onChanged: (v) => setState(() => _unit = v!),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _target,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Target'),
+            validator: (v) {
+              final target = int.tryParse(v ?? '');
+              return target == null || target <= 0
+                  ? 'Use a positive whole number.'
+                  : null;
+            },
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) {
+            Navigator.pop<_Goal>(context, (
+              year: int.parse(_year.text),
+              target: int.parse(_target.text),
+              unit: _unit,
+            ));
+          }
+        },
+        child: const Text('Save goal'),
+      ),
+    ],
+  );
 }
 
 const _months = [

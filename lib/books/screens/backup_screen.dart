@@ -19,7 +19,7 @@ class BackupScreen extends StatefulWidget {
 class _BackupScreenState extends State<BackupScreen> {
   bool _busy = false;
   String? _message;
-  List<File> _snapshots = [];
+  List<({File file, DateTime modified, int length})> _snapshots = [];
   @override
   void initState() {
     super.initState();
@@ -31,9 +31,23 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
+  // File details are read here, not in build: a newer snapshot can remove an
+  // older file at any time.
   Future<void> _reload() async {
     final files = await context.read<LibraryModel>().storage.snapshots();
-    if (mounted) setState(() => _snapshots = files);
+    final details = <({File file, DateTime modified, int length})>[];
+    for (final file in files) {
+      try {
+        details.add((
+          file: file,
+          modified: await file.lastModified(),
+          length: await file.length(),
+        ));
+      } on FileSystemException {
+        // Removed since it was listed.
+      }
+    }
+    if (mounted) setState(() => _snapshots = details);
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -205,23 +219,23 @@ class _BackupScreenState extends State<BackupScreen> {
               ),
             ),
           ..._snapshots.map(
-            (file) => ListTile(
+            (snapshot) => ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(
-                file.lastModifiedSync().toLocal().toString().split('.').first,
+                snapshot.modified.toLocal().toString().split('.').first,
               ),
               subtitle: Text(
-                '${(file.lengthSync() / 1024).toStringAsFixed(1)} KB · complete backup',
+                '${(snapshot.length / 1024).toStringAsFixed(1)} KB · complete backup',
               ),
               trailing: PopupMenuButton<String>(
                 enabled: !_busy,
                 onSelected: (action) => _run(() async {
                   if (action == 'restore') {
-                    await _import(file);
+                    await _import(snapshot.file);
                   } else {
                     await library.storage.saveExport(
                       'snapshot.bcbackup',
-                      await file.readAsBytes(),
+                      await snapshot.file.readAsBytes(),
                     );
                   }
                 }),

@@ -26,6 +26,29 @@ Future<void> showSetPageDialog(BuildContext context, Book book) async {
   }
 }
 
+/// After a move to To Read removed current reads, offers to put them back.
+/// [previous] are the books as they were before the move.
+void showCurrentReadsRemoved(
+  ScaffoldMessengerState messenger,
+  LibraryModel library,
+  List<Book> previous,
+) {
+  if (previous.isEmpty) return;
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        previous.length == 1
+            ? 'Current read of ${previous.single.title} removed.'
+            : '${previous.length} current reads removed.',
+      ),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => library.putBack(previous),
+      ),
+    ),
+  );
+}
+
 class _SetPageDialog extends StatefulWidget {
   const _SetPageDialog({required this.book, required this.current});
 
@@ -53,14 +76,21 @@ class _SetPageDialogState extends State<_SetPageDialog> {
   void _submit() {
     final raw = _controller.text.trim();
     final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(raw);
+    final hours = match == null ? null : int.tryParse(match[1]!);
     final value = widget.book.isAudio
-        ? (match == null
+        ? (hours == null || match == null
               ? null
-              : int.parse(match[1]!) * 60 + int.parse(match[2]!))
+              : hours * 60 + int.parse(match[2]!))
         : int.tryParse(raw);
     if (raw.isEmpty || value == null) {
+      // Digits that do not fit a number are still digits.
+      final tooLarge = widget.book.isAudio
+          ? match != null
+          : RegExp(r'^\d+$').hasMatch(raw);
       setState(
-        () => _error = widget.book.isAudio
+        () => _error = tooLarge
+            ? 'That number is too large.'
+            : widget.book.isAudio
             ? 'Use hours:minutes, for example 2:30.'
             : 'Type a page number, digits only.',
       );

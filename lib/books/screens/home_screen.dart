@@ -73,33 +73,18 @@ class _HomeScreenState extends State<HomeScreen>
         );
       }
     } else if (action == 'tag') {
-      final controller = TextEditingController();
       final tag = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Tag selected books'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Tag'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-              child: const Text('Apply tag'),
-            ),
-          ],
-        ),
+        builder: (_) => const _TagDialog(),
       );
-      controller.dispose();
       if (tag == null || tag.isEmpty) return;
       ok = await library.bulk(ids, tag: tag);
     } else {
-      ok = await library.bulk(ids, status: BookStatus.values.byName(action));
+      final status = BookStatus.values.byName(action);
+      final messenger = ScaffoldMessenger.of(context);
+      final previous = library.currentReadsRemovedBy(ids, status);
+      ok = await library.bulk(ids, status: status);
+      if (ok) showCurrentReadsRemoved(messenger, library, previous);
     }
     if (ok && mounted) setState(_selected.clear);
   }
@@ -371,4 +356,40 @@ class _HomeScreenState extends State<HomeScreen>
     );
     if (result != null && mounted) setState(() => _query = result);
   }
+}
+
+/// Owns its field, so it is disposed only after the dialog route is gone.
+class _TagDialog extends StatefulWidget {
+  const _TagDialog();
+  @override
+  State<_TagDialog> createState() => _TagDialogState();
+}
+
+class _TagDialogState extends State<_TagDialog> {
+  final _controller = TextEditingController();
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Tag selected books'),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      decoration: const InputDecoration(labelText: 'Tag'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text.trim()),
+        child: const Text('Apply tag'),
+      ),
+    ],
+  );
 }

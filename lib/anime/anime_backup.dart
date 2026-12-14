@@ -29,12 +29,12 @@ class AnimeBackup {
     }
     if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
       // Check decompressed size while streaming to avoid allocating a gzip bomb.
-      final chunks = <int>[];
+      final chunks = BytesBuilder(copy: false);
       final limited = _LimitedSink(chunks, maxBytes);
       final decoder = gzip.decoder.startChunkedConversion(limited);
       decoder.add(bytes);
       decoder.close();
-      bytes = Uint8List.fromList(chunks);
+      bytes = chunks.takeBytes();
     }
     final text = readImportText(bytes);
     if (text.startsWith('<')) return _mal(text);
@@ -239,6 +239,9 @@ class AnimeBackup {
     if (rows.length > maxEntries) {
       throw const FormatException('Too many anime titles.');
     }
+    // Saved libraries refuse repeated ids, so a repeated title is refused
+    // here, as for the other formats, rather than saved and then unreadable.
+    final malIds = <int>{};
     return rows.map((row) {
       String field(String name) => row.getElement(name)?.innerText.trim() ?? '';
       int? integer(String name) {
@@ -274,6 +277,11 @@ class AnimeBackup {
         _ => AnimeStatus.planned,
       };
       final malId = integer('series_animedb_id');
+      if (malId != null && !malIds.add(malId)) {
+        throw FormatException(
+          'This MyAnimeList export lists anime $malId more than once. Remove the extra copy and import again.',
+        );
+      }
       return AnimeEntry.fromJson(
         AnimeEntry(
           id: malId == null ? null : 'mal-$malId',
@@ -348,14 +356,14 @@ class AnimeBackup {
 
 class _LimitedSink implements Sink<List<int>> {
   _LimitedSink(this.output, this.limit);
-  final List<int> output;
+  final BytesBuilder output;
   final int limit;
   @override
   void add(List<int> data) {
     if (output.length + data.length > limit) {
       throw const FormatException('Decompressed anime backup exceeds 10 MB.');
     }
-    output.addAll(data);
+    output.add(data);
   }
 
   @override

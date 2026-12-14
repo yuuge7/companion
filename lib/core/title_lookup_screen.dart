@@ -53,14 +53,25 @@ class _TitleLookupScreenState extends State<TitleLookupScreen> {
     }
   }
 
-  Future<void> _search() => _run(() async {
-    setState(() {
-      _selected = null;
-      _results = null;
+  Future<void> _search() async {
+    if (_query.text.trim().isEmpty) {
+      setState(() {
+        _selected = null;
+        _results = null;
+        _error = 'Type a title to search.';
+      });
+      return;
+    }
+    await _run(() async {
+      setState(() {
+        _selected = null;
+        _results = null;
+      });
+      final rows = await _lookup.search(widget.catalog, _query.text);
+      if (mounted) setState(() => _results = rows);
     });
-    final rows = await _lookup.search(widget.catalog, _query.text);
-    if (mounted) setState(() => _results = rows);
-  });
+  }
+
   Future<void> _select(TitleMetadata row) => _run(() async {
     final details = await _lookup.details(row);
     if (mounted) setState(() => _selected = details);

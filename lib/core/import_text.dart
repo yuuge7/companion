@@ -38,15 +38,17 @@ int animePlanetExportedAt(Map document) {
   return at == null || at > now ? now : at;
 }
 
+bool _isXml(String text) => RegExp(
+  r'^<(?:\?xml|myanimelist\b)',
+  caseSensitive: false,
+).hasMatch(text.replaceFirst(RegExp(r'^(?:\s|<!--[\s\S]*?-->)*'), ''));
+
 /// Reads data only. HTML exports are never executed or loaded in a web view.
 String readImportText(Uint8List bytes) {
   final text = utf8.decode(bytes).replaceFirst('\uFEFF', '').trim();
-  if (!RegExp(
-    r'^<(?:!doctype\s+html|html\b|head\b|body\b|pre\b|code\b|textarea\b|script\b)',
-    caseSensitive: false,
-  ).hasMatch(text)) {
-    return text;
-  }
+  // MyAnimeList exports are XML. Any other markup is an HTML export or page,
+  // which may start with any element (<div>, <table>, <meta>) or a comment.
+  if (!text.startsWith('<') || _isXml(text)) return text;
   final document = html.parse(text);
   for (final candidate in [
     ...document

@@ -78,7 +78,10 @@ class TitleLookup {
     try {
       final bytes = await (() async {
         if (fetch != null) return fetch!(uri);
-        final response = await (await client.getUrl(uri)).close();
+        final request = await client.getUrl(uri);
+        // A redirect could lead off the catalog host: 3xx is an error below.
+        request.followRedirects = false;
+        final response = await request.close();
         if (response.statusCode == 429) {
           throw const FormatException(
             'The catalog is busy. Wait a moment before trying again.',
@@ -101,7 +104,13 @@ class TitleLookup {
       if (bytes.length > maxBytes) {
         throw const FormatException('The catalog response was too large.');
       }
-      final result = jsonDecode(utf8.decode(bytes));
+      final dynamic result;
+      try {
+        result = jsonDecode(utf8.decode(bytes));
+      } on FormatException {
+        // A captive portal or proxy page is not a catalog answer.
+        throw _unreadable;
+      }
       if (result is Map &&
           (result['error'] != null || result['errors'] != null)) {
         throw const FormatException('The catalog could not answer. Try again.');
@@ -139,9 +148,9 @@ class TitleLookup {
             'srlimit': '12',
           }),
         );
-        final rows = (response['query']?['search'] as List? ?? []);
-        final ids = rows
-            .map((e) => _text(e['title']))
+        final rows = _at(_map(response), ['query', 'search']);
+        final ids = _listOrEmpty(rows)
+            .map((e) => _text(_at(e, ['title'])))
             .where(_entityId.hasMatch);
         final entities = await _entities(ids, claims: true);
         return ids
@@ -153,7 +162,7 @@ class TitleLookup {
         final rows = await _json(
           Uri.https('api.tvmaze.com', '/search/shows', {'q': text}),
         );
-        return (rows as List)
+        return _list(rows)
             .take(12)
             .where((e) => e is Map && e['show'] is Map)
             .map((e) => _series(e['show']))
@@ -178,7 +187,7 @@ class TitleLookup {
             }),
             timeout: const Duration(seconds: 5),
           );
-          return (response['data'] as List? ?? [])
+          return _listOrEmpty(_map(response)['data'])
               .whereType<Map>()
               .map((e) => _jikan(catalog, e))
               .where((e) => e.title.isNotEmpty && e.id.isNotEmpty)
@@ -214,18 +223,20 @@ class TitleLookup {
               .join(', '),
         );
       case TitleCatalog.series:
-        final show = await _json(
-          Uri.https('api.tvmaze.com', '/shows/${item.id}'),
+        final show = _map(
+          await _json(Uri.https('api.tvmaze.com', '/shows/${item.id}')),
         );
         // Counts for ongoing shows are deliberately unknown: aired episodes are
         // not a reliable total and must not imply completion in the editor.
         int? episodes;
         if (show['status'] == 'Ended') {
-          final seasons = await _json(
-            Uri.https('api.tvmaze.com', '/shows/${item.id}/seasons'),
-          ) as List;
+          final seasons = _list(
+            await _json(
+              Uri.https('api.tvmaze.com', '/shows/${item.id}/seasons'),
+            ),
+          );
           final counts = seasons
-              .map((e) => _positive(e['episodeOrder']))
+              .map((e) => _positive(_at(e, ['episodeOrder'])))
               .toList();
           if (counts.isNotEmpty && counts.every((e) => e != null)) {
             episodes = counts.fold<int>(0, (sum, n) => sum + n!);
@@ -241,15 +252,20 @@ class TitleLookup {
               '/api/edge/${item.catalog.name}/${item.id.substring(6)}',
             ),
           );
-          return _kitsu(item.catalog, response['data']);
+          final data = _map(response)['data'];
+          if (data is! Map) {
+            throw const FormatException('This title is no longer available.');
+          }
+          return _kitsu(item.catalog, data);
         }
         final response = await _json(
           Uri.https('api.jikan.moe', '/v4/${item.catalog.name}/${item.id}'),
         );
-        if (response['data'] is! Map) {
+        final data = _map(response)['data'];
+        if (data is! Map) {
           throw const FormatException('This title is no longer available.');
         }
-        return _jikan(item.catalog, response['data']);
+        return _jikan(item.catalog, data);
     }
   }
 
@@ -263,7 +279,7 @@ class TitleLookup {
         'page[limit]': '12',
       }),
     );
-    return (response['data'] as List? ?? [])
+    return _listOrEmpty(_map(response)['data'])
         .whereType<Map>()
         .map((row) => _kitsu(catalog, row))
         .where((row) => row.title.isNotEmpty && row.id != 'kitsu:')
@@ -271,7 +287,8 @@ class TitleLookup {
   }
 
   static TitleMetadata _kitsu(TitleCatalog catalog, Map row) {
-    final a = row['attributes'] as Map? ?? {};
+    final attributes = row['attributes'];
+    final a = attributes is Map ? attributes : const {};
     return TitleMetadata(
       catalog: catalog,
       id: 'kitsu:${row['id'] ?? ''}',
@@ -280,7 +297,7 @@ class TitleLookup {
         'kitsu.io',
         '/${catalog.name}/${_text(a['slug'])}',
       ).toString(),
-      coverUrl: _url(a['posterImage']?['medium']),
+      coverUrl: _url(_at(a, ['posterImage', 'medium'])),
       format: _text(a['subtype']),
       year: _year(a['startDate']),
       minutes: _positive(a['episodeLength']),
@@ -288,6 +305,24 @@ class TitleLookup {
       chapters: _positive(a['chapterCount']),
       volumes: _positive(a['volumeCount']),
     );
+  }
+
+  static const _unreadable = FormatException(
+    'The catalog could not answer. Try again.',
+  );
+  // Unexpected shapes become the catalog error, never a raw TypeError.
+  static Map _map(dynamic value) => value is Map ? value : throw _unreadable;
+  static List _list(dynamic value) => value is List ? value : throw _unreadable;
+  static List _listOrEmpty(dynamic value) =>
+      value == null ? const [] : _list(value);
+
+  /// Follows [path] through nested maps; null when any step is not a map.
+  static dynamic _at(dynamic value, List<String> path) {
+    for (final key in path) {
+      if (value is! Map) return null;
+      value = value[key];
+    }
+    return value;
   }
 
   static final _entityId = RegExp(r'^Q[1-9][0-9]*$');
@@ -322,17 +357,22 @@ class TitleLookup {
         'languages': 'en',
       }),
     );
-    return response['entities'] as Map? ?? {};
+    final entities = _map(response)['entities'];
+    return entities == null ? {} : _map(entities);
   }
 
   static String _label(dynamic entity) =>
-      entity is Map ? _text(entity['labels']?['en']?['value']) : '';
-  static List<dynamic> _claims(Map entity, String property) =>
-      (entity['claims']?[property] as List? ?? [])
-          .where((e) => e['rank'] != 'deprecated')
-          .map((e) => e['mainsnak']?['datavalue']?['value'])
-          .where((e) => e != null)
-          .toList();
+      _text(_at(entity, ['labels', 'en', 'value']));
+  static List<dynamic> _claims(Map entity, String property) {
+    final claims = _at(entity, ['claims', property]);
+    return (claims is List ? claims : const [])
+        .whereType<Map>()
+        .where((e) => e['rank'] != 'deprecated')
+        .map((e) => _at(e, ['mainsnak', 'datavalue', 'value']))
+        .where((e) => e != null)
+        .toList();
+  }
+
   static TitleMetadata _film(String id, Map entity, {String creator = ''}) {
     final time = _claims(entity, 'P2047').whereType<Map>().firstOrNull;
     final amount = num.tryParse(_text(time?['amount']));
@@ -372,15 +412,14 @@ class TitleLookup {
     id: '${show['id'] ?? ''}',
     title: _text(show['name']),
     sourceUrl: _url(show['url']),
-    coverUrl: _url(show['image']?['medium']),
+    coverUrl: _url(_at(show, ['image', 'medium'])),
     year: _year(show['premiered']),
     minutes: _positive(show['averageRuntime']) ?? _positive(show['runtime']),
     episodes: episodes,
   );
   static TitleMetadata _jikan(TitleCatalog catalog, Map row) {
-    final names =
-        row[catalog == TitleCatalog.anime ? 'studios' : 'authors'] as List? ??
-        [];
+    final people = row[catalog == TitleCatalog.anime ? 'studios' : 'authors'];
+    final names = (people is List ? people : const []).whereType<Map>();
     final duration = _text(row['duration']);
     final hours =
         int.tryParse(RegExp(r'(\d+)\s*hr').firstMatch(duration)?[1] ?? '') ?? 0;
@@ -396,13 +435,16 @@ class TitleLookup {
           .map((e) => _text(e['name']))
           .where((e) => e.isNotEmpty)
           .join(', '),
-      coverUrl: _url(row['images']?['jpg']?['image_url']),
+      coverUrl: _url(_at(row, ['images', 'jpg', 'image_url'])),
       format: _text(row['type']),
       season: _text(row['season']),
       year:
           _positive(row['year']) ??
           _year(
-            row[catalog == TitleCatalog.anime ? 'aired' : 'published']?['from'],
+            _at(row, [
+              catalog == TitleCatalog.anime ? 'aired' : 'published',
+              'from',
+            ]),
           ),
       minutes: hours + mins > 0 ? hours * 60 + mins : null,
       episodes: _positive(row['episodes']),

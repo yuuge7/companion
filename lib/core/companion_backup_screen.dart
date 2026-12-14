@@ -319,6 +319,12 @@ class _CompanionBackupScreenState extends State<CompanionBackupScreen>
             const Text(
               'Restoring replaces all four current libraries and shared settings, including hiding the recent-apps preview. This phone keeps its own app lock setting. A recovery copy of your current libraries is saved on this device first. Older trash may have expired.',
             ),
+            if (widget.data.hasLoadFailure) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'A library that could not be read is empty in the recovery copy. Its unreadable file is kept on this device as a damaged copy.',
+              ),
+            ],
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _busy ? null : _restore,

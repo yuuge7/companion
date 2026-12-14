@@ -74,6 +74,13 @@ android {
             } else if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
+                // Intentional for fresh clones, but never silent for a release build.
+                if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+                    project.logger.warn(
+                        "WARNING: android/key.properties not found. This RELEASE build is signed " +
+                            "with the DEBUG key and cannot update an installed release. Do not publish it."
+                    )
+                }
                 signingConfigs.getByName("debug")
             }
         }

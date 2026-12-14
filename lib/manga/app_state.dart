@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/diagnostics.dart';
 import 'importers.dart';
 import 'models/manga_entry.dart';
 import 'storage.dart';
@@ -153,7 +154,12 @@ class AppState extends ChangeNotifier {
   void setSort(SortMode mode) {
     sortMode = mode;
     notifyListeners();
-    unawaited(_store.saveSortMode(mode.name));
+    // Losing the sort is harmless; an uncaught async error is not.
+    unawaited(
+      _store.saveSortMode(mode.name).catchError((Object error, StackTrace st) {
+        Diagnostics.record(error, st, source: 'manga sort save');
+      }),
+    );
   }
 
   // ------------------------------------------------------------- changes

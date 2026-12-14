@@ -246,6 +246,12 @@ class AppState extends ChangeNotifier {
     entry.watched += dir;
     HapticFeedback.selectionClick();
     entry.lastUpdated = DateTime.now().millisecondsSinceEpoch;
+    // Stepping back below the last episode means the run is not finished
+    // any more, so it goes back to the watchlist where a partly watched
+    // series lives.
+    if (dir < 0 && entry.isSeen && total != null && entry.watched < total) {
+      entry.status = 'watchlist';
+    }
     if (entry.isFinished) {
       await markSeen(entry);
       return;
@@ -256,6 +262,9 @@ class AppState extends ChangeNotifier {
   /// A rewatch is the only counter a finished title has, and it only goes
   /// up by sitting through the thing again — so it restamps the log too.
   Future<void> watchAgain(ShelfEntry entry) async {
+    // Only something already seen can be seen again; an unseen title is
+    // marked seen instead.
+    if (!entry.isSeen) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     // Logging it from the shelf means it happened just now, exactly.
     entry.addViewing(Viewing.now());

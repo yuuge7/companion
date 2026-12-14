@@ -104,12 +104,16 @@ class BookLookup {
         ),
       ),
     ) as Map;
-    return (raw['docs'] as List? ?? [])
+    final docs = raw['docs'];
+    return (docs is List ? docs : const [])
+        .whereType<Map>()
         .map((doc) {
-          final editions = doc['edition_key'] as List? ?? [];
+          final editions = doc['edition_key'] is List
+              ? (doc['edition_key'] as List).whereType<String>().toList()
+              : const <String>[];
           return BookMetadata(
-            title: doc['title'] as String? ?? '',
-            author: (doc['author_name'] as List? ?? []).join(', '),
+            title: _text(doc['title']),
+            author: _names(doc['author_name']),
             coverUrl: doc['cover_i'] is int
                 ? 'https://covers.openlibrary.org/b/id/${doc['cover_i']}-M.jpg'
                 : '',
@@ -134,23 +138,41 @@ class BookLookup {
     ) as Map;
     if (raw[key] is! Map) return null;
     final b = raw[key] as Map;
-    final identifiers = b['identifiers'] as Map? ?? {};
-    final isbns = identifiers['isbn_13'] ?? identifiers['isbn_10'] ?? [];
-    final year = RegExp(r'\b(\d{4})\b')
-        .firstMatch(b['publish_date'] as String? ?? '');
+    final identifiers = b['identifiers'] is Map
+        ? b['identifiers'] as Map
+        : const {};
+    String firstIsbn(Object? values) => values is List
+        ? values.whereType<String>().where((v) => v.isNotEmpty).firstOrNull ??
+              ''
+        : '';
+    final isbn13 = firstIsbn(identifiers['isbn_13']);
+    final year = RegExp(r'\b(\d{4})\b').firstMatch(_text(b['publish_date']));
+    final pages = b['number_of_pages'];
+    final cover = b['cover'];
     return BookMetadata(
-      title: b['title'] as String? ?? '',
-      author: (b['authors'] as List? ?? []).map((a) => a['name']).join(', '),
-      isbn: (isbns as List).firstOrNull as String? ?? '',
-      publisher: (b['publishers'] as List? ?? [])
-          .map((p) => p['name'])
-          .join(', '),
+      title: _text(b['title']),
+      author: _names(b['authors']),
+      isbn: isbn13.isNotEmpty ? isbn13 : firstIsbn(identifiers['isbn_10']),
+      publisher: _names(b['publishers']),
       year: year == null ? null : int.tryParse(year[1]!),
-      pages: b['number_of_pages'] as int?,
-      coverUrl: (b['cover'] as Map?)?['large'] as String? ?? '',
+      pages: pages is int && pages > 0 ? pages : null,
+      coverUrl: cover is Map ? _text(cover['large']) : '',
       edition: key,
     );
   }
+
+  static String _text(Object? value) => value is String ? value : '';
+
+  /// Joins names given as plain strings or as `{name: ...}` objects, leaving
+  /// out anything without a usable name.
+  static String _names(Object? values) => values is List
+      ? values
+            .map((v) => v is Map ? v['name'] : v)
+            .whereType<String>()
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty)
+            .join(', ')
+      : '';
 
   Future<Uint8List?> cover(String url) async {
     final uri = Uri.tryParse(url);

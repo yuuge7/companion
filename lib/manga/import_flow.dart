@@ -40,6 +40,10 @@ Future<ImportOutcome?> pickAndImport(
     }
     // Mihon backups run to megabytes; parse off the UI thread.
     backup = await compute(parseBackupFile, await picked.readAsBytes());
+  } on FormatException catch (e) {
+    // The parser only throws to say why a file is refused.
+    snack(e.message);
+    return null;
   } catch (_) {
     snack('Could not read that file. Try picking it again.');
     return null;
@@ -51,8 +55,13 @@ Future<ImportOutcome?> pickAndImport(
     );
     return null;
   }
+  // Unreadable rows are left out rather than failing the whole file.
+  final skipped = backup.skipped == 0
+      ? ''
+      : ', ${backup.skipped} unreadable '
+            '${backup.skipped == 1 ? "row" : "rows"} skipped';
   if (backup.entries.isEmpty) {
-    snack('No manga found in that file.');
+    snack('No manga found in that file$skipped.');
     return null;
   }
   if (!context.mounted) return null;
@@ -70,13 +79,14 @@ Future<ImportOutcome?> pickAndImport(
   if (mode == ImportMode.replace) {
     await state.replaceAll(backup.entries);
     return ImportOutcome(
-      'Replaced your shelf with ${titleCount(backup.entries.length)}',
+      'Replaced your shelf with ${titleCount(backup.entries.length)}$skipped',
       before,
     );
   }
   await state.applyMerge(plan);
   return ImportOutcome(
-    'Merged: ${plan.added.length} added, ${plan.updated.length} updated',
+    'Merged: ${plan.added.length} added, ${plan.updated.length} updated'
+    '$skipped',
     before,
   );
 }

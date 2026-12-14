@@ -67,9 +67,16 @@ class CollectionFields extends StatelessWidget {
                     int.parse(s) > 10000)
             ? 'Enter a number between 1 and 10,000.'
             : null,
-        onChanged: (s) => onChanged(
-          value.copyWith(totalVolumes: int.tryParse(s), clearTotal: s.isEmpty),
-        ),
+        onChanged: (s) {
+          if (s.isEmpty) {
+            onChanged(value.copyWith(clearTotal: true));
+            return;
+          }
+          final total = int.tryParse(s);
+          // Keep the last valid value until corrected.
+          if (!PhysicalCollection.isValidTotal(total)) return;
+          onChanged(value.copyWith(totalVolumes: total));
+        },
       ),
       const SizedBox(height: 20),
       TextFormField(
@@ -96,14 +103,12 @@ class CollectionFields extends StatelessWidget {
           }
         },
       ),
-      if (value.missingVolumes.isNotEmpty)
+      if (value.hasMissingVolumes)
         Padding(
           padding: const EdgeInsets.only(top: 12),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Text(
-              'Missing volumes: ${value.missingVolumes.take(30).join(', ')}${value.missingVolumes.length > 30 ? '…' : ''}',
-            ),
+            child: Text('Missing volumes: ${value.missingPreview(30)}'),
           ),
         ),
     ],

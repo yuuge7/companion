@@ -94,8 +94,11 @@ void main() {
           result = await Navigator.push<TitleMetadata>(
             context,
             MaterialPageRoute(
-              builder: (_) =>
-                  TitleLookupScreen(catalog: catalog, lookup: _Lookup()),
+              builder: (_) => TitleLookupScreen(
+                initialQuery: 'Frieren',
+                catalog: catalog,
+                lookup: _Lookup(),
+              ),
             ),
           );
         });
@@ -114,7 +117,11 @@ void main() {
       final lookup = _Lookup()..pending = Completer<void>();
       await tester.pumpWidget(
         MaterialApp(
-          home: TitleLookupScreen(catalog: TitleCatalog.anime, lookup: lookup),
+          home: TitleLookupScreen(
+            initialQuery: 'Frieren',
+            catalog: TitleCatalog.anime,
+            lookup: lookup,
+          ),
         ),
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Search'));
@@ -163,8 +170,11 @@ void main() {
       (context) => Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) =>
-              TitleLookupScreen(catalog: TitleCatalog.film, lookup: lookup),
+          builder: (_) => TitleLookupScreen(
+            initialQuery: 'Frieren',
+            catalog: TitleCatalog.film,
+            lookup: lookup,
+          ),
         ),
       ),
     );
@@ -297,7 +307,11 @@ void main() {
               .copyWith(textScaler: TextScaler.linear(2)),
           child: child!,
         ),
-        home: TitleLookupScreen(catalog: TitleCatalog.anime, lookup: _Lookup()),
+        home: TitleLookupScreen(
+          initialQuery: 'Frieren',
+          catalog: TitleCatalog.anime,
+          lookup: _Lookup(),
+        ),
       ),
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Search'));

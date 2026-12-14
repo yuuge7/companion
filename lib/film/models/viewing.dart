@@ -66,7 +66,15 @@ class Viewing {
 
   /// Re-snaps the stored moment against a new precision, so switching from
   /// "day" to "year" drops the day rather than keeping a claim behind it.
-  void setPrecision(String newPrecision) => setDate(pickerDate, newPrecision);
+  /// An undated viewing stays undated: a precision is no reason to invent a
+  /// date, so pick one with [setDate] first.
+  void setPrecision(String newPrecision) {
+    if (at == null) {
+      precision = 'unknown';
+      return;
+    }
+    setDate(pickerDate, newPrecision);
+  }
 
   /// Newest first; anything undated sinks to the bottom rather than
   /// claiming a place in the order.

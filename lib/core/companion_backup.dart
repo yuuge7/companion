@@ -71,6 +71,19 @@ class CompanionBackup {
   Future<bool> hasRecovery() async => (await _recovery).exists();
   Future<Uint8List> recoveryBytes() async => (await _recovery).readAsBytes();
 
+  /// Backups and restores of the same libraries never overlap: a backup made
+  /// mid-restore would mix old and new libraries yet still pass validation.
+  /// [CompanionData] is made as needed around the same libraries, so the lock
+  /// belongs to the book library they all share.
+  static final _locks = Expando<Future<void>>();
+  Future<T> _exclusive<T>(Future<T> Function() action) {
+    final result = (_locks[data.books] ?? Future<void>.value()).then(
+      (_) => action(),
+    );
+    _locks[data.books] = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Creates a backup and checks that it can be restored. Use this for every
   /// backup that leaves the app.
   Future<Uint8List> createVerified() async {
@@ -79,7 +92,11 @@ class CompanionBackup {
     return bytes;
   }
 
-  Future<Uint8List> create({bool recoveryCopy = false}) async {
+  Future<Uint8List> create({bool recoveryCopy = false}) =>
+      _exclusive(() => _create(recoveryCopy: recoveryCopy));
+
+  /// [create] for callers that already hold the lock.
+  Future<Uint8List> _create({bool recoveryCopy = false}) async {
     await Future.wait([
       data.books.settle(),
       data.anime.settle(),
@@ -134,14 +151,12 @@ class CompanionBackup {
           'An unreadable snapshot name prevents a complete backup.',
         );
       }
-      if (await snapshot.length() > StorageService.maxImportBytes) continue;
+      final bytes = await _readSnapshot(snapshot);
+      if (bytes == null) continue;
       try {
         // Its covers only count once the whole snapshot is known to be good.
         final candidate = {...covers};
-        final detached = storage.detachCovers(
-          await snapshot.readAsBytes(),
-          candidate,
-        );
+        final detached = storage.detachCovers(bytes, candidate);
         storage.decodeBackup(detached, sharedCovers: candidate);
         files[name] = detached;
         covers.addAll(candidate);
@@ -178,6 +193,17 @@ class CompanionBackup {
     );
     archive.addFile(ArchiveFile('manifest.json', manifest.length, manifest));
     return Uint8List.fromList(ZipEncoder().encode(archive));
+  }
+
+  /// Null when [snapshot] is too large, or was pruned after it was listed.
+  static Future<Uint8List?> _readSnapshot(File snapshot) async {
+    try {
+      if (await snapshot.length() > StorageService.maxImportBytes) return null;
+      return await snapshot.readAsBytes();
+    } on FileSystemException {
+      if (!await snapshot.exists()) return null;
+      rethrow;
+    }
   }
 
   CompanionBackupPreview decode(Uint8List bytes) {
@@ -310,6 +336,8 @@ class CompanionBackup {
           'unknown',
         }.contains(settings['defaultPrecision']) ||
         !{0, 1}.contains(settings['firstDayOfWeek']) ||
+        // Out-of-range goals fall back to defaults when settings load, so
+        // older backups that hold them still restore.
         settings['goalYear'] is! int ||
         settings['goalTarget'] is! int ||
         settings['goalUnit'] is! String ||
@@ -398,12 +426,25 @@ class CompanionBackup {
     },
   ];
 
-  Future<void> restore(CompanionBackupPreview preview) async {
+  Future<void> restore(CompanionBackupPreview preview) =>
+      _exclusive(() => _restore(preview));
+
+  Future<void> _restore(CompanionBackupPreview preview) async {
     // A durable rollback copy and journal also cover process termination mid-restore.
-    final beforeBytes = await create(recoveryCopy: true);
+    // A library that could not be read is empty in this copy. Restoring
+    // keeps its damaged file next to it, so nothing is lost.
+    final beforeBytes = await _create(recoveryCopy: true);
     final before = decode(beforeBytes);
     await _setAsideOldCopy();
-    await atomicWrite(await _recovery, beforeBytes);
+    // The copy from an earlier restore may be all that is left of the
+    // libraries before it, so it is set aside rather than replaced.
+    final recovery = await _recovery;
+    if (await recovery.exists()) {
+      await recovery.rename(
+        '${recovery.path}.kept-${DateTime.now().microsecondsSinceEpoch}',
+      );
+    }
+    await atomicWrite(recovery, beforeBytes);
     await atomicWrite(await _journal, utf8.encode('{"pending":true}'));
     try {
       for (final step in _steps(preview)) {
@@ -428,7 +469,10 @@ class CompanionBackup {
     }
   }
 
-  Future<void> recoverInterruptedRestore() async {
+  Future<void> recoverInterruptedRestore() =>
+      _exclusive(_recoverInterruptedRestore);
+
+  Future<void> _recoverInterruptedRestore() async {
     final journal = await _journal;
     if (!await journal.exists()) {
       // Finishes a recovery that was closed right after it succeeded.
@@ -467,12 +511,15 @@ class CompanionBackup {
   /// Some libraries may not have been reached by the restore, so they are all
   /// copied first. Retries keep that first copy and need no more space. It
   /// becomes the recovery copy that can be reviewed in the app.
-  Future<void> restoreAfterFailedRecovery(
+  Future<void> restoreAfterFailedRecovery(CompanionBackupPreview preview) =>
+      _exclusive(() => _restoreAfterFailedRecovery(preview));
+
+  Future<void> _restoreAfterFailedRecovery(
     CompanionBackupPreview preview,
   ) async {
     final before = await _beforeRecovery;
     if (!await before.exists()) {
-      await atomicWrite(before, await create(recoveryCopy: true));
+      await atomicWrite(before, await _create(recoveryCopy: true));
     }
     try {
       for (final step in _steps(preview)) {

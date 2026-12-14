@@ -35,6 +35,11 @@ class AutomaticBackup {
       return true;
     } on FormatException catch (e) {
       throw PlatformException(code: 'backup_invalid', message: e.message);
+    } on FileSystemException {
+      throw PlatformException(
+        code: 'backup_invalid',
+        message: 'Could not read or save the libraries for this backup. Check available storage and try again.',
+      );
     }
   }
 

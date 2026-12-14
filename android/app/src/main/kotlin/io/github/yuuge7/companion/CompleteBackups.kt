@@ -94,6 +94,9 @@ object CompleteBackups {
         val cancelled = AtomicBoolean(false)
         var engine: FlutterEngine? = null
         var finished = false
+        // Once write() is handed to the executor, only that task may clear
+        // `running`: a retry must not start while it can still create files.
+        var writing = false
         val staged = File(app.filesDir, "companion-auto/${UUID.randomUUID()}.companion")
         var timeout: Runnable? = null
         fun finish(error: String?) {
@@ -105,7 +108,7 @@ object CompleteBackups {
             engine?.destroy()
             engine = null
             if (error != null) prefs(app).edit().putString("error", error).commit()
-            running.set(false)
+            if (!writing) running.set(false)
             completion(error)
         }
         timeout = Runnable {
@@ -119,12 +122,24 @@ object CompleteBackups {
                     if (finished) { staged.delete(); return }
                     if (cancelled.get()) { staged.delete(); finish("Backup interrupted. Android will retry."); return }
                     if (result != true) { finish("Could not prepare a complete backup."); return }
-                    executor.execute {
-                        val error = try { write(app, staged, cancelled); null } catch (e: Exception) {
-                            NativeDiagnostics.record(app, e, "complete backup write")
-                            "Backup failed. Reconnect the folder or free some space. Older backups were kept."
+                    writing = true
+                    try {
+                        executor.execute {
+                            try {
+                                val error = try { write(app, staged, cancelled); null } catch (e: Exception) {
+                                    NativeDiagnostics.record(app, e, "complete backup write")
+                                    "Backup failed. Reconnect the folder or free some space. Older backups were kept."
+                                }
+                                handler.post { finish(error) }
+                            } finally {
+                                // A timeout already answered the caller; the writer
+                                // still owns the folder until write() returns.
+                                running.set(false)
+                            }
                         }
-                        handler.post { finish(error) }
+                    } catch (_: Exception) {
+                        writing = false
+                        finish("Could not start a complete backup. Open Companion and try again.")
                     }
                 }
                 override fun error(code: String, message: String?, details: Any?) {

@@ -218,9 +218,16 @@ class ShelfStore {
         'This file is larger than the 10 MB limit.',
       );
     }
+    // utf8.decode keeps a byte order mark, which jsonDecode rejects.
+    if (raw.startsWith('﻿')) raw = raw.substring(1);
     try {
       dynamic decoded = jsonDecode(raw);
-      requireBackupType(decoded, CompanionMode.film);
+      try {
+        requireBackupType(decoded, CompanionMode.film);
+      } on FormatException catch (error) {
+        // Say which section the file belongs to, not that it is damaged.
+        return ImportDocument([], [], error.message);
+      }
       if (decoded is Map) {
         if (decoded['app'] != 'Screen Companion' ||
             decoded['schemaVersion'] != 2) {

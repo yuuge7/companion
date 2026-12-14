@@ -21,9 +21,14 @@ object MangaShelfStore {
     @Volatile
     var onChanged: (() -> Unit)? = null
 
-    fun load(context: Context): JSONArray? {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return JSONArray()
+    /** Serializes every widget write in this process. */
+    private val lock = Any()
+
+    private fun raw(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+
+    private fun parse(raw: String?): JSONArray? {
+        if (raw == null) return JSONArray()
         return try {
             JSONArray(raw)
         } catch (e: Exception) {
@@ -31,9 +36,27 @@ object MangaShelfStore {
         }
     }
 
-    private fun save(context: Context, shelf: JSONArray) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, shelf.toString()).commit()
+    fun load(context: Context): JSONArray? = parse(raw(context))
+
+    /**
+     * Applies [change] to a fresh copy of the shelf. The app shares this
+     * in-memory preferences instance, so the shelf is read again right before
+     * writing; if the app saved meanwhile, the change is redone on top of it.
+     */
+    private fun update(context: Context, change: (JSONArray) -> Boolean): Boolean {
+        return synchronized(lock) {
+            repeat(3) {
+                val before = raw(context)
+                val shelf = parse(before) ?: return false
+                if (!change(shelf)) return false
+                if (raw(context) == before) {
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().putString(KEY, shelf.toString()).commit()
+                    return true
+                }
+            }
+            false // the app kept saving; the tap is dropped rather than overwrite it
+        }
     }
 
     /** Titles on the reading shelf, most recently touched first. */
@@ -66,10 +89,9 @@ object MangaShelfStore {
             .firstOrNull { it.optString("id") == id }
 
     /** One chapter forward, logged in the title's history, or one volume. */
-    fun bump(context: Context, id: String): Boolean {
-        val shelf = load(context) ?: return false
-        val e = find(shelf, id) ?: return false
-        if (isDone(e)) return false
+    fun bump(context: Context, id: String): Boolean = update(context) { shelf ->
+        val e = find(shelf, id) ?: return@update false
+        if (isDone(e)) return@update false
         val now = System.currentTimeMillis()
         val volumes = countsVolumes(e)
         val from = position(e)
@@ -80,19 +102,16 @@ object MangaShelfStore {
         if (status == "planned" || status == "on-hold") e.put("status", "reading")
         // History counts chapters, so volumes are not logged.
         if (!volumes) appendEvent(e, now, from, from + 1)
-        save(context, shelf)
-        return true
+        true
     }
 
-    fun markRead(context: Context, id: String): Boolean {
-        val shelf = load(context) ?: return false
-        val e = find(shelf, id) ?: return false
+    fun markRead(context: Context, id: String): Boolean = update(context) { shelf ->
+        val e = find(shelf, id) ?: return@update false
         val now = System.currentTimeMillis()
         e.put("status", "read")
         e.put("lastUpdated", now)
         e.put("finishedAt", now)
-        save(context, shelf)
-        return true
+        true
     }
 
     /** Mirrors MangaEntry.appendEvent. */

@@ -12,73 +12,10 @@ class BookExtras extends StatelessWidget {
   final Book book;
   Future<void> _quote(BuildContext context) async {
     final library = context.read<LibraryModel>();
-    final text = TextEditingController(), page = TextEditingController();
-    final form = GlobalKey<FormState>();
     final quote = await showDialog<BookQuote>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Save a quote or highlight'),
-        scrollable: true,
-        content: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: text,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'Quote / highlight',
-                ),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Enter some text.' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: page,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: book.isAudio
-                      ? 'Minute (optional)'
-                      : 'Page (optional)',
-                ),
-                validator: (v) => v == null || v.isEmpty
-                    ? null
-                    : int.tryParse(v) == null ||
-                          int.parse(v) < 0 ||
-                          (book.progressTotal != null &&
-                              int.parse(v) > book.progressTotal!)
-                    ? 'Use a location within the book.'
-                    : null,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) {
-                Navigator.pop(
-                  ctx,
-                  BookQuote(
-                    id: const Uuid().v4(),
-                    text: text.text.trim(),
-                    page: int.tryParse(page.text),
-                  ),
-                );
-              }
-            },
-            child: const Text('Save quote'),
-          ),
-        ],
-      ),
+      builder: (_) => _QuoteDialog(book: book),
     );
-    text.dispose();
-    page.dispose();
     if (quote != null) await library.addQuote(book, quote);
   }
 
@@ -208,6 +145,90 @@ class BookExtras extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Owns its fields, so they are disposed only after the dialog route is gone.
+class _QuoteDialog extends StatefulWidget {
+  const _QuoteDialog({required this.book});
+  final Book book;
+  @override
+  State<_QuoteDialog> createState() => _QuoteDialogState();
+}
+
+class _QuoteDialogState extends State<_QuoteDialog> {
+  final _text = TextEditingController(), _page = TextEditingController();
+  final _form = GlobalKey<FormState>();
+  @override
+  void dispose() {
+    _text.dispose();
+    _page.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final book = widget.book;
+    return AlertDialog(
+      title: const Text('Save a quote or highlight'),
+      scrollable: true,
+      content: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _text,
+              maxLines: 5,
+              decoration: const InputDecoration(labelText: 'Quote / highlight'),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Enter some text.' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _page,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: book.isAudio
+                    ? 'Minute (optional)'
+                    : 'Page (optional)',
+              ),
+              validator: (v) {
+                if (v == null || v.isEmpty) return null;
+                final page = int.tryParse(v);
+                return page == null ||
+                        page < 0 ||
+                        (book.progressTotal != null &&
+                            page > book.progressTotal!)
+                    ? 'Use a location within the book.'
+                    : null;
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_form.currentState!.validate()) {
+              Navigator.pop(
+                context,
+                BookQuote(
+                  id: const Uuid().v4(),
+                  text: _text.text.trim(),
+                  page: int.tryParse(_page.text),
+                ),
+              );
+            }
+          },
+          child: const Text('Save quote'),
         ),
       ],
     );

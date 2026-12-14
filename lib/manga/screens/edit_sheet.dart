@@ -235,6 +235,21 @@ class _EditSheetState extends State<_EditSheet> {
         : 'Use a whole number from 0 to 100,000.';
   }
 
+  /// Progress past the end of the series cannot be right. A blank or 0
+  /// total means unknown, so anything goes.
+  static FormFieldValidator<String> _withinTotal(
+    TextEditingController total,
+    String unit,
+  ) => (raw) {
+    final invalid = _wholeNumber(raw);
+    if (invalid != null) return invalid;
+    final value = int.tryParse(raw?.trim() ?? '');
+    final max = int.tryParse(total.text.trim());
+    return value != null && max != null && max > 0 && value > max
+        ? 'There are only $max $unit in total.'
+        : null;
+  };
+
   static String _dateText(int? timestamp) {
     if (timestamp == null) return '';
     final date = DateTime.fromMillisecondsSinceEpoch(timestamp);
@@ -301,6 +316,7 @@ class _EditSheetState extends State<_EditSheet> {
     TextCapitalization capitalization = TextCapitalization.none,
     String? errorText,
     ValueChanged<String>? onChanged,
+    FormFieldValidator<String>? validator,
   }) {
     final t = context.tk;
     return Column(
@@ -312,7 +328,7 @@ class _EditSheetState extends State<_EditSheet> {
           keyboardType: keyboardType,
           textCapitalization: capitalization,
           onChanged: onChanged,
-          validator: numeric ? _wholeNumber : null,
+          validator: validator ?? (numeric ? _wholeNumber : null),
           style: (numeric ? Type.numberSm.copyWith(fontSize: 15) : Type.body)
               .copyWith(color: t.ink),
           decoration: InputDecoration(
@@ -494,6 +510,7 @@ class _EditSheetState extends State<_EditSheet> {
                           controller: _currentCh,
                           hint: '0',
                           numeric: true,
+                          validator: _withinTotal(_totalCh, 'chapters'),
                           keyboardType: TextInputType.number,
                         ),
                       ),
@@ -519,6 +536,7 @@ class _EditSheetState extends State<_EditSheet> {
                           controller: _currentVol,
                           hint: '0',
                           numeric: true,
+                          validator: _withinTotal(_totalVol, 'volumes'),
                           keyboardType: TextInputType.number,
                         ),
                       ),

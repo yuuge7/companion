@@ -25,6 +25,11 @@ class MangaStore {
   /// True when loading gave entries that shared an id new ones. Save the
   /// loaded list so the home screen widget sees the same ids.
   bool repairedIds = false;
+
+  /// Rows of the saved list that could not be read and were left out. The
+  /// next save keeps a copy of the saved data first, so they are never
+  /// silently lost.
+  int skippedOnLoad = 0;
   Future<void> _writes = Future.value();
   Future<void> settle() => _writes;
   Future<void> _write(Future<void> Function() action) {
@@ -39,6 +44,7 @@ class MangaStore {
   List<MangaEntry> load() {
     loadFailed = false;
     repairedIds = false;
+    skippedOnLoad = 0;
     final raw = _prefs.getString(key);
     if (raw == null) return [];
     try {
@@ -48,10 +54,8 @@ class MangaStore {
         loadFailed = true;
         return [];
       }
-      final entries = decoded
-          .whereType<Map<String, dynamic>>()
-          .map(MangaEntry.fromJson)
-          .toList();
+      final (:entries, :skipped) = _readRows(decoded);
+      skippedOnLoad = skipped;
       final unique = MangaEntry.withUniqueIds(entries);
       repairedIds = !identical(unique, entries);
       return unique;
@@ -72,7 +76,9 @@ class MangaStore {
   Future<void> save(List<MangaEntry> entries) {
     final raw = jsonEncode(entries.map((e) => e.toJson()).toList());
     return _write(() async {
-      if (loadFailed) {
+      // Rows skipped on load are still in the saved data; keep that copy
+      // before this save writes over them.
+      if (loadFailed || skippedOnLoad > 0) {
         final damaged = _prefs.getString(key);
         if (damaged != null &&
             !await _prefs.setString(
@@ -88,6 +94,7 @@ class MangaStore {
       // Saved data is readable again; only the original damage is kept.
       loadFailed = false;
       repairedIds = false;
+      skippedOnLoad = 0;
     });
   }
 
@@ -100,18 +107,40 @@ class MangaStore {
     }
   });
 
+  /// Reads each row on its own, so one malformed row (say `"title": 5`)
+  /// never costs the rest. [skipped] counts the rows left out.
+  static ({List<MangaEntry> entries, int skipped}) _readRows(List rows) {
+    final entries = <MangaEntry>[];
+    var skipped = 0;
+    for (final row in rows) {
+      try {
+        entries.add(MangaEntry.fromJson(row as Map<String, dynamic>));
+      } catch (_) {
+        skipped++;
+      }
+    }
+    return (entries: entries, skipped: skipped);
+  }
+
   /// Returns null when the file is not a JSON array of entries.
-  static List<MangaEntry>? parseExport(String raw) {
+  static List<MangaEntry>? parseExport(String raw) =>
+      parseExportRows(raw)?.entries;
+
+  /// [parseExport], also counting the rows that could not be read.
+  static ({List<MangaEntry> entries, int skipped})? parseExportRows(
+    String raw,
+  ) {
     try {
       final decoded = jsonDecode(raw);
       requireBackupType(decoded, CompanionMode.manga);
       if (decoded is! List) return null;
-      final entries = decoded
-          .whereType<Map<String, dynamic>>()
-          .map(MangaEntry.fromJson)
-          .where((e) => e.title.trim().isNotEmpty)
-          .toList();
-      return MangaEntry.withUniqueIds(entries);
+      final (:entries, :skipped) = _readRows(decoded);
+      return (
+        entries: MangaEntry.withUniqueIds(
+          entries.where((e) => e.title.trim().isNotEmpty).toList(),
+        ),
+        skipped: skipped,
+      );
     } catch (_) {
       return null;
     }

@@ -363,7 +363,8 @@ void main() {
 
     /// Saves need real time, and their results need frames.
     Future<void> until(bool Function() ready) async {
-      for (var i = 0; i < 100 && !ready(); i++) {
+      // A generous real-time budget: the full suite can starve this test of CPU.
+      for (var i = 0; i < 500 && !ready(); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );

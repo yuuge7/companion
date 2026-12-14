@@ -18,9 +18,8 @@ String formatReadLength(BookFormat format, int? value) => value == null
 int? parseReadLength(BookFormat format, String text) {
   if (format != BookFormat.audiobook) return int.tryParse(text);
   final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(text);
-  return match == null
-      ? null
-      : int.parse(match[1]!) * 60 + int.parse(match[2]!);
+  final hours = match == null ? null : int.tryParse(match[1]!);
+  return hours == null ? null : hours * 60 + int.parse(match![2]!);
 }
 
 class ReadFormatFields extends StatefulWidget {

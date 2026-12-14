@@ -88,4 +88,12 @@ String dateAtPrecision(DateTime date, DatePrecision precision) =>
 /// it and an end to the last — the day the user happened to tap in the
 /// picker is not information.
 DateTime snapToMonthStart(DateTime d) => DateTime(d.year, d.month);
-DateTime snapToMonthEnd(DateTime d) => DateTime(d.year, d.month + 1, 0);
+
+/// In the current month the end stops at today, so a read never finishes in
+/// the future.
+DateTime snapToMonthEnd(DateTime d) {
+  final end = DateTime(d.year, d.month + 1, 0);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  return end.isAfter(today) && !d.isAfter(today) ? today : end;
+}

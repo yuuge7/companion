@@ -23,23 +23,39 @@ enum BackupSource {
 class ParsedBackup {
   final BackupSource source;
   final List<MangaEntry> entries;
-  const ParsedBackup(this.source, this.entries);
+
+  /// Rows of the file that could not be read and were left out.
+  final int skipped;
+  const ParsedBackup(this.source, this.entries, {this.skipped = 0});
 }
 
 /// Reads any file the app understands: its own JSON backup, a MyAnimeList
 /// XML export, an Anime-Planet JSON export, or a Mihon/Tachiyomi backup.
 /// Any of them may be gzipped.
 ///
-/// Returns null when the file is none of these. Top-level so it can run in
-/// a background isolate via `compute`.
+/// Returns null when the file is none of these. Throws a [FormatException]
+/// when a gzipped file unpacks to more than 100 MB. Top-level so it can run
+/// in a background isolate via `compute`.
 ParsedBackup? parseBackupFile(Uint8List bytes) {
   var data = bytes;
   if (data.length > 2 && data[0] == 0x1f && data[1] == 0x8b) {
+    // Streamed through a capped sink, so a small gzip bomb never gets to
+    // allocate its whole output.
+    final out = BytesBuilder();
     try {
-      data = Uint8List.fromList(gzip.decode(data));
+      final decoder = gzip.decoder.startChunkedConversion(
+        _LimitedSink(out, _maxUnpackedBytes),
+      );
+      decoder.add(data);
+      decoder.close();
+    } on _TooLarge {
+      throw const FormatException(
+        'Unpacked, that file is larger than the 100 MB manga import limit.',
+      );
     } catch (_) {
       return null;
     }
+    data = out.takeBytes();
   }
 
   // Sniffing by first character can misfire on binary data, so a text
@@ -60,8 +76,14 @@ ParsedBackup? parseBackupFile(Uint8List bytes) {
       } catch (_) {
         return null;
       }
-      final own = MangaStore.parseExport(text);
-      if (own != null) return ParsedBackup(BackupSource.mangaCompanion, own);
+      final own = MangaStore.parseExportRows(text);
+      if (own != null) {
+        return ParsedBackup(
+          BackupSource.mangaCompanion,
+          own.entries,
+          skipped: own.skipped,
+        );
+      }
       final ap = parseAnimePlanetJson(text);
       if (ap != null) return ParsedBackup(BackupSource.animePlanet, ap);
     }
@@ -78,6 +100,29 @@ ParsedBackup? parseBackupFile(Uint8List bytes) {
   final mihon = parseMihonBackup(data);
   if (mihon != null) return ParsedBackup(BackupSource.mihon, mihon);
   return null;
+}
+
+/// Same limit as the file picker puts on what goes in.
+const _maxUnpackedBytes = 100 * 1024 * 1024;
+
+class _TooLarge implements Exception {
+  const _TooLarge();
+}
+
+/// Collects decompressed bytes, giving up once there are more than [limit].
+class _LimitedSink implements Sink<List<int>> {
+  _LimitedSink(this.output, this.limit);
+  final BytesBuilder output;
+  final int limit;
+
+  @override
+  void add(List<int> data) {
+    if (output.length + data.length > limit) throw const _TooLarge();
+    output.add(data);
+  }
+
+  @override
+  void close() {}
 }
 
 String? _tryUtf8(Uint8List data) {
@@ -102,7 +147,13 @@ int? _parseDate(Object? raw) {
   if (y == 0) return null;
   final mo = int.parse(m.group(2)!);
   final d = int.parse(m.group(3)!);
-  return DateTime(y, mo == 0 ? 1 : mo, d == 0 ? 1 : d).millisecondsSinceEpoch;
+  final month = mo == 0 ? 1 : mo;
+  final day = d == 0 ? 1 : d;
+  final date = DateTime(y, month, day);
+  // DateTime rolls 2021-02-30 over into March; a date that does not exist
+  // is no date at all.
+  if (date.year != y || date.month != month || date.day != day) return null;
+  return date.millisecondsSinceEpoch;
 }
 
 int _toInt(Object? v) {
@@ -141,7 +192,12 @@ List<MangaEntry>? parseMalXml(String xml) {
         id: MangaEntry.newId(),
         title: title,
         readUrl: malId > 0 ? 'https://myanimelist.net/manga/$malId' : '',
-        currentChapter: read < 0 ? 0 : read,
+        // Never further than the series goes, when its length is known.
+        currentChapter: read < 0
+            ? 0
+            : total > 0 && read > total
+            ? total
+            : read,
         totalChapters: total > 0 ? total : null,
         status: status,
         rating: (score / 2).round().clamp(0, 5),
@@ -392,6 +448,8 @@ MangaEntry? _mihonManga(_Proto r) {
   } else if ((publishStatus == 2 || publishStatus == 4) && maxSeen >= 1) {
     total = maxSeen.floor();
   }
+  // Never further than the series goes, when its length is known.
+  if (total != null && current > total) current = total;
 
   final added = _asMs(dateAdded) ?? _now();
   final done = total != null && current >= total;
@@ -427,7 +485,10 @@ int? _asMs(int v) {
       case (4, 0):
         read = r.varint() != 0;
       case (9, 5):
-        number = r.float32();
+        // Infinity or NaN would throw on floor() and lose the whole backup;
+        // treat it as no number, like -1.
+        final v = r.float32();
+        if (v.isFinite) number = v;
       default:
         r.skip(wire);
     }
@@ -448,7 +509,8 @@ _mihonTracking(_Proto r) {
       case (4, 2):
         url = r.string();
       case (6, 5):
-        lastRead = r.float32();
+        final v = r.float32();
+        if (v.isFinite) lastRead = v;
       case (7, 0):
         total = r.varint();
       case (10, 0):

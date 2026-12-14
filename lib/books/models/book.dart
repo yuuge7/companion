@@ -60,9 +60,12 @@ class Book {
                ? s
                : s.copyWith(
                    format: format,
-                   totalLength: format == BookFormat.audiobook
-                       ? totalMinutes
-                       : totalPages,
+                   // Keep a length the read already has.
+                   totalLength:
+                       s.totalLength ??
+                       (format == BookFormat.audiobook
+                           ? totalMinutes
+                           : totalPages),
                    updatedAt: s.updatedAt,
                  ),
          ),

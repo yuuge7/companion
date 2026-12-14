@@ -441,7 +441,13 @@ class _EditSheetState extends State<_EditSheet> {
         _ => 'WHEN YOU WATCHED IT',
       },
     );
-    if (picked != null) setState(() => v.setDate(picked, v.precision));
+    // An undated viewing gets the exact day picked; its precision can be
+    // loosened afterwards.
+    if (picked != null) {
+      setState(
+        () => v.setDate(picked, v.precision == 'unknown' ? 'day' : v.precision),
+      );
+    }
   }
 
   /// How much of this date you are willing to swear to. A menu rather than
@@ -449,8 +455,14 @@ class _EditSheetState extends State<_EditSheet> {
   /// row still has to hold a date and a way to delete it.
   Widget _precisionChip(Viewing v) {
     final t = context.tk;
+    // Nothing to be precise about until a date is picked; choosing a
+    // precision must never invent one.
+    final undated = v.at == null;
     return PopupMenuButton<String>(
-      tooltip: 'How well you remember this date',
+      tooltip: undated
+          ? 'Pick a date first'
+          : 'How well you remember this date',
+      enabled: !undated,
       position: PopupMenuPosition.under,
       onSelected: (p) => setState(() => v.setPrecision(p)),
       itemBuilder: (_) => [
@@ -473,7 +485,10 @@ class _EditSheetState extends State<_EditSheet> {
       ],
       child: Semantics(
         button: true,
-        label: 'Precision: ${_precisionLabels[v.precision]}. Change it',
+        enabled: !undated,
+        label: undated
+            ? 'Precision: ${_precisionLabels[v.precision]}. Pick a date first'
+            : 'Precision: ${_precisionLabels[v.precision]}. Change it',
         excludeSemantics: true,
         // Fixed to the widest label, so a column of these reads as a
         // column rather than three chips of three different sizes.
@@ -514,11 +529,14 @@ class _EditSheetState extends State<_EditSheet> {
         children: [
           Expanded(
             child: Semantics(
-              button: !unknown,
-              label: unknown ? 'No date on this viewing' : 'Watched $label',
+              button: true,
+              label: unknown
+                  ? 'No date on this viewing. Pick one'
+                  : 'Watched $label',
               excludeSemantics: true,
               child: InkWell(
-                onTap: unknown ? null : () => _pickDate(v),
+                // An undated viewing is dated here, never by its precision.
+                onTap: () => _pickDate(v),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
                   alignment: Alignment.centerLeft,

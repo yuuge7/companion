@@ -246,13 +246,19 @@ class MainActivity : FlutterFragmentActivity() {
             folderResult = null
             val uri = data?.data
             if (resultCode != Activity.RESULT_OK || uri == null) { result.success(false); return }
-            try {
-                // Backups write files and read them back, so both grants are required.
-                contentResolver.takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                if (completeFolder) CompleteBackups.configure(this, uri) else Backups.configure(this, uri)
-                result.success(true)
-            } catch (e: Exception) { result.error("permission", "Could not keep access to this folder", null) }
+            val complete = completeFolder
+            // The folder query and preference commits can block, so keep them off the UI thread.
+            io.execute {
+                try {
+                    // Backups write files and read them back, so both grants are required.
+                    contentResolver.takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    if (complete) CompleteBackups.configure(this, uri) else Backups.configure(this, uri)
+                    runOnUiThread { result.success(true) }
+                } catch (e: Exception) {
+                    runOnUiThread { result.error("permission", "Could not keep access to this folder", null) }
+                }
+            }
             return
         }
         if (requestCode != CREATE_DOCUMENT_REQUEST) {

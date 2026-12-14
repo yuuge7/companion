@@ -248,7 +248,9 @@ class AnimeLibraryController extends LibraryController {
               children: [
                 if (library.hasSnapshot)
                   OutlinedButton.icon(
-                    onPressed: library.busy ? null : library.restoreSnapshot,
+                    onPressed: library.busy
+                        ? null
+                        : () => _restoreSnapshot(ScaffoldMessenger.of(context)),
                     icon: const Icon(Icons.restore),
                     label: const Text('Restore pre-import library'),
                   ),
@@ -294,6 +296,21 @@ class AnimeLibraryController extends LibraryController {
         SnackBar(
           content: Text(
             e is FormatException ? e.message : 'Could not restore this anime. Free some space and try again.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _restoreSnapshot(ScaffoldMessengerState messenger) async {
+    try {
+      await library.restoreSnapshot();
+    } catch (e) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            e is FormatException ? e.message : 'Could not restore the pre-import library. Free some space and try again.',
           ),
         ),
       );

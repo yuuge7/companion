@@ -376,12 +376,13 @@ class FilmLibraryController extends LibraryController {
                   (rating) => state.setRating(entry, rating.toInt()),
                 ),
               ),
-              LibraryAction(
-                'again',
-                'Watch again',
-                Icons.replay,
-                (_) => state.watchAgain(entry),
-              ),
+              if (entry.isSeen)
+                LibraryAction(
+                  'again',
+                  'Watch again',
+                  Icons.replay,
+                  (_) => state.watchAgain(entry),
+                ),
               if (entry.plays > 1)
                 LibraryAction(
                   'undo-viewing',

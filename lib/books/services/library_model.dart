@@ -96,25 +96,30 @@ class LibraryModel extends ChangeNotifier {
 
   Future<void> settle() => _queue;
 
-  Future<void> restoreCompanion(ImportData data) async {
-    await _queue;
-    final next = await storage.materialize(data);
-    storage.validate(next);
-    if (loadFailed) {
-      final damaged = await storage.file('books.json');
-      if (await damaged.exists()) {
-        await damaged.copy(
-          '${damaged.path}.damaged-${DateTime.now().millisecondsSinceEpoch}',
-        );
+  Future<void> restoreCompanion(ImportData data) {
+    // Queued like _mutate, so later changes wait for the restore.
+    final result = _queue.then((_) async {
+      final next = await storage.materialize(data);
+      storage.validate(next);
+      if (loadFailed) {
+        final damaged = await storage.file('books.json');
+        if (await damaged.exists()) {
+          await damaged.copy(
+            '${damaged.path}.damaged-${DateTime.now().millisecondsSinceEpoch}',
+          );
+        }
       }
-    }
-    await storage.saveBooks(next);
-    _books = next;
-    loadFailed = false;
-    saveError = null;
-    _retry = null;
-    notifyListeners();
-    await refreshWidget();
+      await storage.saveBooks(next);
+      _books = next;
+      loadFailed = false;
+      saveError = null;
+      _retry = null;
+      notifyListeners();
+      await refreshWidget();
+    });
+    // The caller sees a failure; the queue carries on.
+    _queue = result.then<void>((_) {}, onError: (_) {});
+    return result;
   }
 
   Future<bool> retrySave() async {
@@ -140,6 +145,30 @@ class LibraryModel extends ChangeNotifier {
   Future<bool> _change(Book book, Book Function(Book) change) => _mutate(
     (books) async => books.map((b) => b.id == book.id ? change(b) : b).toList(),
   );
+
+  /// The books among [ids] whose current read a move to [status] removes.
+  /// Keep them before the move so [putBack] can undo it.
+  List<Book> currentReadsRemovedBy(Iterable<String> ids, BookStatus status) =>
+      status != BookStatus.toRead
+      ? const []
+      : books
+            .where((b) => ids.contains(b.id) && b.openSession != null)
+            .toList();
+
+  /// Puts back the shelf and reads of these earlier copies, matched by id.
+  /// Used to undo a shelf move that removed a current read. Other edits made
+  /// since are kept, and books moved to trash meanwhile stay there.
+  Future<bool> putBack(List<Book> previous) {
+    final byId = {for (final b in previous) b.id: b};
+    return _mutate(
+      (books) async => books.map((b) {
+        final before = byId[b.id];
+        if (before == null || b.deletedAt != null) return b;
+        return b.copyWith(status: before.status, sessions: before.sessions);
+      }).toList(),
+    );
+  }
+
   Future<bool> deleteBook(String id) => bulk([id], deleted: true);
   Future<bool> restoreBook(String id) => _mutate(
     (books) async =>

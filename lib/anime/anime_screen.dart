@@ -271,7 +271,7 @@ class _AnimeEditorState extends State<AnimeEditor> {
   );
 }
 
-class AnimeImportPreview extends StatelessWidget {
+class AnimeImportPreview extends StatefulWidget {
   const AnimeImportPreview({
     super.key,
     required this.incoming,
@@ -279,10 +279,16 @@ class AnimeImportPreview extends StatelessWidget {
   });
   final List<AnimeEntry> incoming, existing;
   @override
-  Widget build(BuildContext context) {
+  State<AnimeImportPreview> createState() => _AnimeImportPreviewState();
+}
+
+class _AnimeImportPreviewState extends State<AnimeImportPreview> {
+  // Counted once: an import can have thousands of rows.
+  late final (int, int, int) _counts = () {
+    final index = AnimeImportIndex(widget.existing);
     var added = 0, updated = 0, kept = 0;
-    for (final e in incoming) {
-      final old = e.importMatch(existing);
+    for (final e in widget.incoming) {
+      final old = index.match(e);
       if (old == null) {
         added++;
       } else if (e.importUpdates(old)) {
@@ -291,6 +297,13 @@ class AnimeImportPreview extends StatelessWidget {
         kept++;
       }
     }
+    return (added, updated, kept);
+  }();
+
+  @override
+  Widget build(BuildContext context) {
+    final (added, updated, kept) = _counts;
+    final incoming = widget.incoming;
     return Scaffold(
       appBar: AppBar(title: const Text('Preview anime import')),
       body: Column(

@@ -38,7 +38,14 @@ class CompanionHub extends StatelessWidget {
       LibraryDisplayQuery()..ignoreFilters = true,
     );
     final row = rows.where((r) => r.id == id).firstOrNull;
-    if (row == null) return;
+    if (row == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This title is no longer in your library.'),
+        ),
+      );
+      return;
+    }
     if (edit) {
       await row.edit(context);
     } else {
@@ -619,7 +626,7 @@ class _CollectionState extends State<_Collection> {
         'owned' => c.ownership == Ownership.owned,
         'borrowed' => c.ownership == Ownership.borrowed,
         'lent' => c.lentTo.isNotEmpty,
-        'missing' => c.missingVolumes.isNotEmpty,
+        'missing' => c.hasMissingVolumes,
         _ => true,
       };
       return matches &&
@@ -685,7 +692,7 @@ class _CollectionState extends State<_Collection> {
             leading: Icon(_modeIcons[item.mode.index]),
             title: Text(item.title),
             subtitle: Text(
-              '${item.collection.summary}${item.collection.missingVolumes.isEmpty ? '' : '\nMissing: ${item.collection.missingVolumes.take(20).join(', ')}${item.collection.missingVolumes.length > 20 ? '…' : ''}'}',
+              '${item.collection.summary}${item.collection.hasMissingVolumes ? '\nMissing: ${item.collection.missingPreview(20)}' : ''}',
             ),
             trailing: const Icon(Icons.edit_outlined),
             onTap: () => widget.onOpen(item),

@@ -92,9 +92,8 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
   String value(String name) => _fields[name]!.text.trim();
   int? minutes(String text) {
     final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(text);
-    return match == null
-        ? null
-        : int.parse(match[1]!) * 60 + int.parse(match[2]!);
+    final hours = match == null ? null : int.tryParse(match[1]!);
+    return hours == null ? null : hours * 60 + int.parse(match![2]!);
   }
 
   Widget field(
@@ -119,10 +118,13 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
         final v = text?.trim() ?? '';
         if (required && v.isEmpty) return 'A title is required.';
         if (v.isEmpty) return null;
+        if (number && int.tryParse(v) == null && RegExp(r'^\d+$').hasMatch(v)) {
+          return 'That number is too large.';
+        }
         if (number && (int.tryParse(v) ?? 0) <= 0) {
           return 'Enter a positive whole number.';
         }
-        if (name == 'Publication year' && int.parse(v) > 9999) {
+        if (name == 'Publication year' && (int.tryParse(v) ?? 10000) > 9999) {
           return 'Enter a valid year.';
         }
         if (name == 'Audio duration (h:mm)' &&
@@ -163,12 +165,17 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                   b.author.toLowerCase() == result.author.toLowerCase())),
     );
     setState(() {
-      _fields['Title']!.text = result.title;
-      _fields['Author']!.text = result.author;
-      _fields['ISBN']!.text = result.isbn;
-      _fields['Publisher']!.text = result.publisher;
-      _fields['Publication year']!.text = result.year?.toString() ?? '';
-      _fields['Total pages']!.text = result.pages?.toString() ?? '';
+      // Only fill what the lookup knows; keep anything else already typed.
+      void fill(String name, String? value) {
+        if (value != null && value.isNotEmpty) _fields[name]!.text = value;
+      }
+
+      fill('Title', result.title);
+      fill('Author', result.author);
+      fill('ISBN', result.isbn);
+      fill('Publisher', result.publisher);
+      fill('Publication year', result.year?.toString());
+      fill('Total pages', result.pages?.toString());
       if (cover != null) _cover = cover;
       _saving = false;
       _error = duplicate
@@ -210,6 +217,48 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
       }
       return;
     }
+    final open = widget.book?.openSession;
+    // A new total for this edition also applies to the open read, which is
+    // where progress is measured from.
+    int? openLength = open?.totalLength;
+    if (open != null && _status != BookStatus.toRead) {
+      final pages = int.tryParse(value('Total pages'));
+      final audio = minutes(value('Audio duration (h:mm)'));
+      final length = open.isAudio ? audio : pages;
+      final before = open.isAudio
+          ? widget.book!.totalMinutes
+          : widget.book!.totalPages;
+      if (length != before) openLength = length;
+      if (openLength != null && openLength < open.currentPage) {
+        setState(
+          () => _error =
+              'Your current read is at ${widget.book!.progressLabel(open.currentPage)}. Enter a total of at least that.',
+        );
+        return;
+      }
+    }
+    if (open != null && _status == BookStatus.toRead) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Move to To Read?'),
+          content: const Text(
+            'Your current read and its progress will be removed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Move to To Read'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -243,6 +292,13 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
         );
     var sessions = List<ReadingSession>.of(b.sessions);
     if (_status == BookStatus.toRead) sessions.removeWhere((s) => s.isOpen);
+    if (open != null &&
+        _status != BookStatus.toRead &&
+        openLength != open.totalLength) {
+      sessions = sessions
+          .map((s) => s.id == open.id ? s.copyWith(totalLength: openLength) : s)
+          .toList();
+    }
     if (_status == BookStatus.reading && b.openSession == null) {
       sessions.add(
         ReadingSession(
@@ -265,7 +321,8 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
           .toList();
     }
     if (_status == BookStatus.read) {
-      final target = b.openSession ?? sessions.lastOrNull;
+      final target =
+          sessions.where((s) => s.isOpen).firstOrNull ?? sessions.lastOrNull;
       final closed =
           (target ??
                   ReadingSession(
