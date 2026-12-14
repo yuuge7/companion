@@ -320,7 +320,10 @@ void main() {
       () => AnimeBackup.parse(Uint8List(AnimeBackup.maxBytes + 1)),
       throwsFormatException,
     );
-    final bomb = gzip.encode(List.filled(AnimeBackup.maxBytes + 1, 32));
+    final bomb = gzip.encode(
+      Uint8List(AnimeBackup.maxBytes + 1)
+        ..fillRange(0, AnimeBackup.maxBytes + 1, 32),
+    );
     expect(
       () => AnimeBackup.parse(Uint8List.fromList(bomb)),
       throwsFormatException,

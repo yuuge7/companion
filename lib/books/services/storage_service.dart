@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/backup_type.dart';
 import '../../core/atomic_file.dart' as files;
+import '../../core/zip_limits.dart';
 import '../models/book.dart';
 import '../models/reading_session.dart';
 
@@ -109,7 +110,16 @@ class StorageService {
       changed = changed || prepared.coverImagePath != book.coverImagePath;
       migrated.add(prepared);
     }
-    if (changed) await saveBooks(migrated);
+    if (changed) {
+      // The file on disk is intact; a failed tidy-up runs again next launch
+      // and must not lock the library.
+      try {
+        await saveBooks(migrated);
+      } on FileSystemException catch (e) {
+        await logError('migration_save', e);
+        return migrated;
+      }
+    }
     await cleanupCovers(migrated);
     return migrated;
   }
@@ -289,12 +299,22 @@ class StorageService {
       String? relative;
       if (book.coverImagePath != null &&
           await File(book.coverImagePath!).exists()) {
-        final prepared = await prepareCover(book);
-        final clean = await File(prepared.coverImagePath!).readAsBytes();
-        relative = 'covers/${sha256.convert(clean)}.jpg';
-        if (!hashes.containsKey(relative)) {
-          hashes[relative] = sha256.convert(clean).toString();
-          archive.addFile(ArchiveFile(relative, clean.length, clean));
+        // An unreadable cover is left out rather than failing the backup,
+        // as loading the library tolerates it too.
+        try {
+          final prepared = await prepareCover(book);
+          final clean = await File(prepared.coverImagePath!).readAsBytes();
+          relative = 'covers/${sha256.convert(clean)}.jpg';
+          if (!hashes.containsKey(relative)) {
+            hashes[relative] = sha256.convert(clean).toString();
+            archive.addFile(ArchiveFile(relative, clean.length, clean));
+          }
+        } on LibraryFormatException catch (e) {
+          await logError('cover_backup', e);
+          relative = null;
+        } on FileSystemException catch (e) {
+          await logError('cover_backup', e);
+          relative = null;
         }
       }
       portable.add(
@@ -412,14 +432,20 @@ class StorageService {
             'Backup contains an unsafe file path.',
           );
         }
-        total += entry.size;
-        if (total > maxImportBytes) {
+        if (total + entry.size > maxImportBytes) {
           throw const LibraryFormatException('Expanded backup exceeds 100 MB.');
         }
         if (files.containsKey(entry.name)) {
           throw const LibraryFormatException('Duplicate backup file.');
         }
-        files[entry.name] = entry.content;
+        // Headers can lie about sizes; count what actually inflates.
+        final content = readZipEntry(
+          entry,
+          maxImportBytes - total,
+          () => const LibraryFormatException('Expanded backup exceeds 100 MB.'),
+        );
+        total += content.length;
+        files[entry.name] = content;
       }
       final manifest = jsonDecode(
         utf8.decode(files['manifest.json']!),
@@ -555,13 +581,22 @@ class StorageService {
   Future<List<File>> snapshots() async {
     final folder = Directory('${(await directory).path}/snapshots');
     if (!await folder.exists()) return [];
-    final files = await folder
+    final found = await folder
         .list()
         .where((f) => f is File && f.path.endsWith('.bcbackup'))
         .cast<File>()
         .toList();
-    files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
-    return files;
+    // Read each time once; a file pruned meanwhile is simply dropped.
+    final dated = <(File, DateTime)>[];
+    for (final file in found) {
+      try {
+        dated.add((file, await file.lastModified()));
+      } on FileSystemException {
+        continue;
+      }
+    }
+    dated.sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final (file, _) in dated) file];
   }
 
   Future<Map<String, dynamic>> loadSettings() async {

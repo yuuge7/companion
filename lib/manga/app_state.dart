@@ -68,8 +68,21 @@ class AppState extends ChangeNotifier {
   /// The saved shelf was there but unreadable. Drives the recovery state.
   bool get loadFailed => _store.loadFailed;
 
+  /// Counts in-memory changes, so a reload started before one never
+  /// replaces it with an older copy.
+  int _edits = 0;
+
   Future<void> _persist() async {
-    await _store.save(_entries);
+    _edits++;
+    try {
+      await _store.save(_entries);
+    } catch (_) {
+      // Memory must match what is saved, or the next unrelated save would
+      // write this change after all.
+      _entries = _store.load();
+      notifyListeners();
+      rethrow;
+    }
     notifyListeners();
     onSaved?.call();
   }
@@ -77,7 +90,11 @@ class AppState extends ChangeNotifier {
   /// Picks up changes written outside the app, e.g. by the home screen
   /// widget.
   Future<void> reloadFromDisk() async {
-    _entries = await _store.reload();
+    final edits = _edits;
+    final fresh = await _store.reload();
+    // A change made meanwhile is newer and already queued to be saved.
+    if (edits != _edits) return;
+    _entries = fresh;
     notifyListeners();
   }
 
@@ -243,6 +260,22 @@ class AppState extends ChangeNotifier {
     await _persist();
   }
 
+  /// Undo for a change to [ids] only: their copies in [before] come back,
+  /// those that were not there go, and every other title keeps any edit
+  /// made since.
+  Future<void> restoreSome(List<MangaEntry> before, Set<String> ids) async {
+    final now = {for (final e in _entries) e.id: e};
+    final earlier = {for (final e in before) e.id};
+    _entries = [
+      for (final e in before)
+        if (ids.contains(e.id)) e else ?now[e.id],
+      // Titles added since the snapshot, other than by the undone change.
+      for (final e in _entries)
+        if (!earlier.contains(e.id) && !ids.contains(e.id)) e,
+    ];
+    await _persist();
+  }
+
   Future<void> setStatusMany(Set<String> ids, ShelfStatus status) async {
     final now = _now();
     _entries = [
@@ -267,6 +300,30 @@ class AppState extends ChangeNotifier {
   /// Only the app's own backups from [source] always carry volumes, so only
   /// there does 0 mean none read. An Anime-Planet list also restores what
   /// older versions lost when they imported it.
+  /// The chapter a merge keeps, or null for the file's own. Another
+  /// tracker's file never moves progress back (it has no edit times, so it
+  /// counts as new), and never past the total the merge keeps.
+  static int? _mergedChapter(MangaEntry mine, MangaEntry inc, bool partial) {
+    // A file that only counts volumes says nothing about chapters.
+    if (partial && inc.countsVolumes) return mine.currentChapter;
+    var chapter = inc.currentChapter;
+    if (partial && chapter < mine.currentChapter) chapter = mine.currentChapter;
+    final total = inc.totalChapters ?? mine.totalChapters;
+    if (total != null && total > 0 && chapter > total) chapter = total;
+    return chapter == inc.currentChapter ? null : chapter;
+  }
+
+  /// The volume a merge keeps, or null for the file's own; never past the
+  /// total the merge keeps.
+  static int? _mergedVolume(MangaEntry mine, MangaEntry inc, bool partial) {
+    var volume = partial && inc.currentVolume == 0
+        ? mine.currentVolume
+        : inc.currentVolume;
+    final total = inc.totalVolumes ?? (partial ? mine.totalVolumes : null);
+    if (total != null && total > 0 && volume > total) volume = total;
+    return volume == inc.currentVolume ? null : volume;
+  }
+
   ImportPlan planMerge(
     List<MangaEntry> imported, {
     BackupSource source = BackupSource.mangaCompanion,
@@ -352,13 +409,9 @@ class AppState extends ChangeNotifier {
           coverUrl: inc.coverUrl.isEmpty ? mine.coverUrl : null,
           readUrl: inc.readUrl.isEmpty ? mine.readUrl : null,
           // A file that only counts volumes says nothing about chapters.
-          currentChapter: partial && inc.countsVolumes
-              ? mine.currentChapter
-              : null,
+          currentChapter: _mergedChapter(mine, inc, partial),
           totalChapters: inc.totalChapters ?? mine.totalChapters,
-          currentVolume: partial && inc.currentVolume == 0
-              ? mine.currentVolume
-              : null,
+          currentVolume: _mergedVolume(mine, inc, partial),
           totalVolumes:
               inc.totalVolumes ?? (partial ? mine.totalVolumes : null),
           countsVolumes: keepUnit ? mine.countsVolumes : null,

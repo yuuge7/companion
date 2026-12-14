@@ -95,7 +95,7 @@ ReadingStats readingStats(Iterable<MangaEntry> entries, {DateTime? now}) {
   // A streak day is one where you read more than you took back.
   final days = {
     for (final MapEntry(key: d, value: n) in net.entries)
-      if (n > 0) d,
+      if (n > 0 && !d.isAfter(today)) d,
   };
 
   var current = 0;

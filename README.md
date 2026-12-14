@@ -358,6 +358,11 @@ key prevents future updates from matching this app's existing signature.
    fingerprint. Confirm it matches the fingerprint above.
 4. Run `flutter build apk --release` to produce an APK signed with the same key.
 
+Without `android/key.properties`, a release build stops with an error rather than
+falling back to the debug key. To try a release build on a fresh clone, set
+`COMPANION_ALLOW_DEBUG_RELEASE=true`; that APK cannot update a signed install and
+must not be published.
+
 The configuration uses a path relative to the project root, so moving between
 Windows, macOS and Linux does not require editing the keystore path. Set
 `ANDROID_HOME` to your Android SDK if using the standalone CI signing helper.

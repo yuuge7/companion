@@ -164,6 +164,9 @@ class LibraryModel extends ChangeNotifier {
       (books) async => books.map((b) {
         final before = byId[b.id];
         if (before == null || b.deletedAt != null) return b;
+        // A read started since the move is newer than the undo; keep it.
+        final earlier = {for (final s in before.sessions) s.id};
+        if (b.sessions.any((s) => !earlier.contains(s.id))) return b;
         return b.copyWith(status: before.status, sessions: before.sessions);
       }).toList(),
     );
@@ -456,7 +459,17 @@ class LibraryModel extends ChangeNotifier {
     final merged = {for (final b in books) b.id: b};
     for (final b in imported) {
       final old = merged[b.id];
-      if (old == null || b.updatedAt.isAfter(old.updatedAt)) merged[b.id] = b;
+      if (old == null) {
+        merged[b.id] = b;
+      } else if (b.updatedAt.isAfter(old.updatedAt)) {
+        // JSON and CSV carry no covers; a newer copy keeps the local one.
+        merged[b.id] = b.coverImagePath != null || old.coverImagePath == null
+            ? b
+            : b.copyWith(
+                coverImagePath: old.coverImagePath,
+                updatedAt: b.updatedAt,
+              );
+      }
     }
     return merged.values.toList();
   }, recovery: true);

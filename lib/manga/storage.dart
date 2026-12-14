@@ -68,9 +68,14 @@ class MangaStore {
   /// Re-reads from disk, dropping the in-memory cache. Needed after the
   /// home screen widget writes to the same store.
   Future<List<MangaEntry>> reload() async {
-    await settle();
-    await _prefs.reload();
-    return load();
+    // Queued like a write, so no save can land between the re-read and
+    // the parse.
+    late List<MangaEntry> fresh;
+    await _write(() async {
+      await _prefs.reload();
+      fresh = load();
+    });
+    return fresh;
   }
 
   Future<void> save(List<MangaEntry> entries) {

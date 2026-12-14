@@ -67,18 +67,28 @@ android {
 
     buildTypes {
         release {
-            // Falls back to debug signing when key.properties is absent (e.g. fresh clone).
+            // Without key.properties a release build stops, unless debug
+            // signing is asked for explicitly (e.g. a fresh clone trying it out).
             signingConfig = if (System.getenv("COMPANION_UNSIGNED_RELEASE") == "true") {
                 // CI signs the finished APK in a separate, trusted publishing job.
                 null
             } else if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
-                // Intentional for fresh clones, but never silent for a release build.
-                if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+                val releaseTask = gradle.startParameter.taskNames.any {
+                    it.contains("release", ignoreCase = true)
+                }
+                if (releaseTask && System.getenv("COMPANION_ALLOW_DEBUG_RELEASE") != "true") {
+                    throw GradleException(
+                        "android/key.properties not found. Run `python scripts/signing.py configure` " +
+                            "to restore release signing, or set COMPANION_ALLOW_DEBUG_RELEASE=true " +
+                            "for a debug-signed release build that must not be published."
+                    )
+                }
+                if (releaseTask) {
                     project.logger.warn(
-                        "WARNING: android/key.properties not found. This RELEASE build is signed " +
-                            "with the DEBUG key and cannot update an installed release. Do not publish it."
+                        "WARNING: this RELEASE build is signed with the DEBUG key and cannot " +
+                            "update an installed release. Do not publish it."
                     )
                 }
                 signingConfigs.getByName("debug")

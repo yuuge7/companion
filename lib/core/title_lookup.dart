@@ -55,7 +55,12 @@ class TitleLookup {
   final Future<Uint8List> Function(Uri)? fetch;
   final CatalogStatus _status;
   final _cache = <String, dynamic>{};
-  DateTime? _lastRequest;
+
+  /// Earliest time the next Jikan request may go out, on a monotonic clock
+  /// so a change to the phone's time cannot stall a search. Shared by every
+  /// lookup, since the limit is per device.
+  static final _clock = Stopwatch()..start();
+  static Duration _nextJikan = Duration.zero;
   static const maxBytes = 4 * 1024 * 1024;
 
   Future<dynamic> _json(
@@ -65,13 +70,15 @@ class TitleLookup {
     final key = uri.toString();
     if (_cache.containsKey(key)) return _cache[key];
     // Respect Jikan's burst limit, including an immediate result selection.
-    if (uri.host == 'api.jikan.moe' && _lastRequest != null) {
-      final wait =
-          const Duration(milliseconds: 450) -
-          DateTime.now().difference(_lastRequest!);
+    if (uri.host == 'api.jikan.moe') {
+      // Each call reserves its slot before waiting, so calls made close
+      // together are spaced out instead of firing at once.
+      final now = _clock.elapsed;
+      final slot = _nextJikan > now ? _nextJikan : now;
+      _nextJikan = slot + const Duration(milliseconds: 450);
+      final wait = slot - now;
       if (wait > Duration.zero) await Future<void>.delayed(wait);
     }
-    _lastRequest = DateTime.now();
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 5)
       ..userAgent = 'Companion/1.2 (https://github.com/yuuge7/companion)';
@@ -375,7 +382,9 @@ class TitleLookup {
 
   static TitleMetadata _film(String id, Map entity, {String creator = ''}) {
     final time = _claims(entity, 'P2047').whereType<Map>().firstOrNull;
-    final amount = num.tryParse(_text(time?['amount']));
+    final parsed = num.tryParse(_text(time?['amount']));
+    // "NaN" and "Infinity" parse too, and cannot be rounded.
+    final amount = parsed != null && parsed.isFinite ? parsed : null;
     final unit = _text(time?['unit']);
     final minutes = amount == null
         ? null

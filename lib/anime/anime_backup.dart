@@ -11,8 +11,8 @@ import '../core/backup_type.dart';
 import 'anime_entry.dart';
 
 class AnimeBackup {
-  static const maxBytes = 10 * 1024 * 1024;
-  static const maxEntries = 20000;
+  static const maxBytes = 100 * 1024 * 1024;
+  static const maxEntries = 100000;
 
   static String encode(List<AnimeEntry> entries) =>
       const JsonEncoder.withIndent('  ').convert({
@@ -25,7 +25,7 @@ class AnimeBackup {
 
   static List<AnimeEntry> parse(Uint8List bytes) {
     if (bytes.length > maxBytes) {
-      throw const FormatException('Anime imports are limited to 10 MB.');
+      throw const FormatException('Anime imports are limited to 100 MB.');
     }
     if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
       // Check decompressed size while streaming to avoid allocating a gzip bomb.
@@ -304,6 +304,7 @@ class AnimeBackup {
           finishedDate: date('my_finish_date'),
           rewatches: integer('my_times_watched') ?? 0,
         ).toJson(),
+        fromMalExport: true,
       );
     }).toList();
   }
@@ -361,7 +362,7 @@ class _LimitedSink implements Sink<List<int>> {
   @override
   void add(List<int> data) {
     if (output.length + data.length > limit) {
-      throw const FormatException('Decompressed anime backup exceeds 10 MB.');
+      throw const FormatException('Decompressed anime backup exceeds 100 MB.');
     }
     output.add(data);
   }

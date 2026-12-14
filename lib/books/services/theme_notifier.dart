@@ -35,6 +35,10 @@ class ThemeNotifier extends ChangeNotifier {
   AuthProblem? authProblem;
   Future<void> _queue = Future.value();
   Future<void> settle() => _queue;
+
+  /// The saved file could not be read; it is copied aside before the first
+  /// write replaces it.
+  bool _unreadable = false;
   Future<void> load() async {
     try {
       try {
@@ -71,8 +75,10 @@ class ThemeNotifier extends ChangeNotifier {
       final target = p['goalTarget'];
       goalTarget = target is int && target >= 1 ? target : 12;
       goalUnit = p['goalUnit'] == 'pages' ? 'pages' : 'books';
+      _unreadable = false;
       await applyPrivacy();
     } catch (e) {
+      _unreadable = true;
       error =
           'Settings could not be loaded. Your saved settings have been kept.';
       await storage.logError('settings_load', e);
@@ -98,6 +104,15 @@ class ThemeNotifier extends ChangeNotifier {
     await (_queue = _queue.then((_) async {
       try {
         final next = {...toJson(), ...patch};
+        if (_unreadable) {
+          final saved = await storage.file('settings.json');
+          if (await saved.exists()) {
+            await saved.copy(
+              '${saved.path}.damaged-${DateTime.now().millisecondsSinceEpoch}',
+            );
+          }
+          _unreadable = false;
+        }
         await storage.saveSettings(next);
         await load();
         error = null;

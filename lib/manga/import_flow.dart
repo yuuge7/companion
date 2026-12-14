@@ -13,7 +13,10 @@ import 'screens/import_preview.dart';
 class ImportOutcome {
   final String message;
   final List<MangaEntry> before;
-  const ImportOutcome(this.message, this.before);
+
+  /// Titles the import touched, or null when it replaced the whole shelf.
+  final Set<String>? ids;
+  const ImportOutcome(this.message, this.before, {this.ids});
 }
 
 /// Picks a file, shows the preview, and applies the user's choice.
@@ -88,5 +91,8 @@ Future<ImportOutcome?> pickAndImport(
     'Merged: ${plan.added.length} added, ${plan.updated.length} updated'
     '$skipped',
     before,
+    ids: {
+      for (final e in [...plan.added, ...plan.updated]) e.id,
+    },
   );
 }

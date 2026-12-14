@@ -113,7 +113,10 @@ object CompleteBackups {
         }
         timeout = Runnable {
             cancelled.set(true)
-            finish("Backup timed out. Open Companion and try Back up now.")
+            // The writer stops at its next check and reports the outcome
+            // itself; finishing here would delete the file it is copying and
+            // could report a backup that completed as failed.
+            if (!writing) finish("Backup timed out. Open Companion and try Back up now.")
         }
         handler.postDelayed(timeout!!, 180000)
         fun request(channel: MethodChannel) {
@@ -127,8 +130,10 @@ object CompleteBackups {
                         executor.execute {
                             try {
                                 val error = try { write(app, staged, cancelled); null } catch (e: Exception) {
-                                    NativeDiagnostics.record(app, e, "complete backup write")
-                                    "Backup failed. Reconnect the folder or free some space. Older backups were kept."
+                                    if (cancelled.get()) "Backup timed out or was interrupted. Older backups were kept." else {
+                                        NativeDiagnostics.record(app, e, "complete backup write")
+                                        "Backup failed. Reconnect the folder or free some space. Older backups were kept."
+                                    }
                                 }
                                 handler.post { finish(error) }
                             } finally {

@@ -30,8 +30,13 @@ class ReadFormatFields extends StatefulWidget {
     this.pageLength,
     this.audioLength,
     this.hasProgress = false,
+    this.minLength = 0,
   });
   final ReadEdition initial;
+
+  /// Progress already logged, in the initial format's units. A length in
+  /// the same units cannot be shorter.
+  final int minLength;
   final ValueChanged<ReadEdition> onChanged;
   final int? pageLength, audioLength;
   final bool hasProgress;
@@ -104,6 +109,9 @@ class _ReadFormatFieldsState extends State<ReadFormatFields> {
                   ? 'Use hours:minutes, for example 12:30.'
                   : 'Enter a positive whole number.';
             }
+            if (!unitsChanged && length < widget.minLength) {
+              return 'Shorter than the progress already logged (${formatReadLength(_format, widget.minLength)}).';
+            }
             return null;
           },
         ),
@@ -149,6 +157,7 @@ Future<ReadEdition?> showReadFormatDialog(
           hasProgress:
               session != null &&
               (session.currentPage > 0 || session.progress.isNotEmpty),
+          minLength: session?.currentPage ?? 0,
           onChanged: (v) => edition = v,
         ),
       ),

@@ -749,7 +749,7 @@ class _EditReadDialogState extends State<_EditReadDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final days = _end.difference(_start).inDays + 1;
+    final days = calendarDaysBetween(_end, _start) + 1;
 
     return AlertDialog(
       scrollable: true,

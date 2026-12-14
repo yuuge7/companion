@@ -443,7 +443,7 @@ class _EditSheetState extends State<_EditSheet> {
     );
     // An undated viewing gets the exact day picked; its precision can be
     // loosened afterwards.
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(
         () => v.setDate(picked, v.precision == 'unknown' ? 'day' : v.precision),
       );

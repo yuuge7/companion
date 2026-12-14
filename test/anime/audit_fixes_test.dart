@@ -94,7 +94,7 @@ void main() {
         isA<FormatException>().having(
           (e) => e.message,
           'message',
-          contains('exceeds 10 MB'),
+          contains('exceeds 100 MB'),
         ),
       ),
     );

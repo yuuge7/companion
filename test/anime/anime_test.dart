@@ -131,7 +131,17 @@ void main() {
       }
       if (i != 1) {
         expect(MangaStore.parseExport(formats[i]), isNull);
-        expect(parseBackupFile(bytes(formats[i])), isNull);
+        // The manga importer names the section the file belongs in.
+        expect(
+          () => parseBackupFile(bytes(formats[i])),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('Open ${['Books', 'Manga', 'Film', 'Anime'][i]}'),
+            ),
+          ),
+        );
       }
       if (i != 2) expect(ShelfStore.parseDocument(formats[i]).valid, isFalse);
       if (i != 3) {

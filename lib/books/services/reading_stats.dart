@@ -170,11 +170,11 @@ class ReadingStats {
       0,
       book.progressTotal! - book.openSession!.currentPage,
     );
+    final days = (remaining / rate).ceil();
+    // Past a century the estimate means nothing, and far enough out it no
+    // longer fits in a DateTime.
+    if (days > 36500) return null;
     final date = today ?? DateTime.now();
-    return DateTime(
-      date.year,
-      date.month,
-      date.day + (remaining / rate).ceil(),
-    );
+    return DateTime(date.year, date.month, date.day + days);
   }
 }

@@ -47,8 +47,17 @@ class PhysicalCollection {
   }
 
   /// At most [limit] missing volume numbers, with '…' when there are more.
+  /// Stops after [limit] + 1 gaps, so a long series costs no more than a
+  /// short one.
   String missingPreview(int limit) {
-    final missing = missingVolumes;
+    final total = totalVolumes;
+    if (total == null) return '';
+    final cap = total > maxVolumes ? maxVolumes : total;
+    final present = volumes.toSet();
+    final missing = <int>[];
+    for (var i = 1; i <= cap && missing.length <= limit; i++) {
+      if (!present.contains(i)) missing.add(i);
+    }
     return '${missing.take(limit).join(', ')}${missing.length > limit ? '…' : ''}';
   }
 
@@ -64,7 +73,9 @@ class PhysicalCollection {
     if (shelf.isNotEmpty) shelf,
     if (borrowedFrom.isNotEmpty) 'Borrowed from $borrowedFrom',
     if (lentTo.isNotEmpty) 'Lent to $lentTo',
-    if (totalVolumes != null) '${volumes.length} of $totalVolumes volumes',
+    // Volumes outside the series' length are not counted towards it.
+    if (totalVolumes != null)
+      '${volumes.where((v) => v >= 1 && v <= totalVolumes!).toSet().length} of $totalVolumes volumes',
   ].join(' · ');
 
   PhysicalCollection copyWith({

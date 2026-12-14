@@ -184,7 +184,7 @@ class AnimeLibraryController extends LibraryController {
       final file = await pickLibraryImport();
       if (file == null) return;
       if (await file.length() > AnimeBackup.maxBytes) {
-        throw const FormatException('Anime imports are limited to 10 MB.');
+        throw const FormatException('Anime imports are limited to 100 MB.');
       }
       final entries = await compute(
         AnimeBackup.parse,

@@ -258,8 +258,11 @@ class Book {
     createdAt: json['createdAt'] == null
         ? DateTime.utc(1970)
         : parseStoredDate(json['createdAt'] as String),
+    // Missing in some older files; never earlier than the creation date.
     updatedAt: json['updatedAt'] == null
-        ? DateTime.utc(1970)
+        ? (json['createdAt'] == null
+              ? DateTime.utc(1970)
+              : parseStoredDate(json['createdAt'] as String))
         : parseStoredDate(json['updatedAt'] as String),
     deletedAt: json['deletedAt'] == null
         ? null

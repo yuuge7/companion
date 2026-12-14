@@ -109,11 +109,32 @@ class CompanionDependencies {
       mangaStore,
       onSaved: () => unawaited(refreshHomeWidget()),
     );
-    final filmStore = await ShelfStore.open(
-      directory: Directory('${support.path}/film'),
-    );
-    final filmState = film_state.AppState(filmStore);
-    await Future.wait([books.load(), settings.load(), anime.load()]);
+    void disposeCreated() {
+      books.dispose();
+      settings.dispose();
+      anime.dispose();
+      mangaState.dispose();
+    }
+
+    final ShelfStore filmStore;
+    final film_state.AppState filmState;
+    try {
+      filmStore = await ShelfStore.open(
+        directory: Directory('${support.path}/film'),
+      );
+      filmState = film_state.AppState(filmStore);
+    } catch (_) {
+      // "Try again" builds a fresh set; drop this one.
+      disposeCreated();
+      rethrow;
+    }
+    try {
+      await Future.wait([books.load(), settings.load(), anime.load()]);
+    } catch (_) {
+      disposeCreated();
+      filmState.dispose();
+      rethrow;
+    }
     if (!filmState.loadFailed &&
         (filmStore.needsMigration || filmStore.recovered)) {
       try {

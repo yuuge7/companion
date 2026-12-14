@@ -84,7 +84,9 @@ class MangaLibraryController extends LibraryController {
                 content: Text(outcome.message),
                 action: SnackBarAction(
                   label: 'Undo',
-                  onPressed: () => state.replaceAll(outcome.before),
+                  onPressed: () => outcome.ids == null
+                      ? state.replaceAll(outcome.before)
+                      : state.restoreSome(outcome.before, outcome.ids!),
                 ),
               ),
             );
@@ -180,7 +182,7 @@ class MangaLibraryController extends LibraryController {
           content: Text('${ids.length} manga updated.'),
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () => state.replaceAll(before),
+            onPressed: () => state.restoreSome(before, ids),
           ),
         ),
       );

@@ -65,9 +65,16 @@ ParsedBackup? parseBackupFile(Uint8List bytes) {
   if (text != null) {
     final head = text.replaceFirst('﻿', '').trimLeft();
     if (head.startsWith('[') || head.startsWith('{')) {
+      Object? decoded;
       try {
-        final decoded = jsonDecode(text);
-        requireBackupType(decoded, CompanionMode.manga);
+        decoded = jsonDecode(text);
+      } catch (_) {
+        return null;
+      }
+      // Says which section a recognised file from another library belongs
+      // in, rather than that it cannot be read at all.
+      requireBackupType(decoded, CompanionMode.manga);
+      try {
         if (decoded is Map && decoded['app'] != null) return null;
         final rows = decoded is Map ? decoded['entries'] : null;
         if (rows is List && rows.any((e) => e is Map && e.containsKey('eps'))) {

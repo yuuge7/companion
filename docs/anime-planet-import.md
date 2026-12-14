@@ -28,7 +28,7 @@ Merging the same list again also adds missing totals and corrects dates on copie
 older versions, as long as they have not been edited since. Ratings and rewatches are not changed.
 
 Malformed, duplicate, empty/untyped, manga and mixed lists are rejected before any changes.
-Imports are limited to 10 MB after decompression and 20,000 entries. Merge/Replace retains the
+Imports are limited to 100 MB after decompression and 100,000 entries. Merge/Replace retains the
 existing pre-import snapshot and trash recovery behavior. Replace uses only the file's data.
 
 The supported field names follow the retained Manga Companion importer and the anime-specific

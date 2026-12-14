@@ -47,6 +47,7 @@ class AnimeEntry {
     this.rewatches = 0,
     this.malId,
     this.fromAnimePlanetExport = false,
+    this.fromMalExport = false,
     this.legacyDates,
     int? addedAt,
     int? updatedAt,
@@ -77,6 +78,9 @@ class AnimeEntry {
 
   /// Transient import information; never included in a saved backup.
   final bool fromAnimePlanetExport;
+
+  /// Read from a MyAnimeList export, which holds only list fields. Not saved.
+  final bool fromMalExport;
 
   /// The dates older versions saved for this AP row. Also never saved.
   final ({String started, String finished})? legacyDates;
@@ -129,6 +133,7 @@ class AnimeEntry {
       previous.addedAt == previous.updatedAt;
 
   AnimeEntry importOver(AnimeEntry previous) {
+    if (fromMalExport) return _malOver(previous);
     if (!fromAnimePlanetExport) {
       return AnimeEntry.fromJson(toJson()..['id'] = previous.id);
     }
@@ -162,6 +167,37 @@ class AnimeEntry {
     return AnimeEntry.fromJson(json);
   }
 
+  /// A MyAnimeList export carries only list fields and no edit time, so it
+  /// updates those and keeps history, links, metadata and progress beyond
+  /// what the export says.
+  AnimeEntry _malOver(AnimeEntry previous) {
+    final json = previous.toJson()
+      ..['status'] = status.name
+      ..['rewatches'] = rewatches > previous.rewatches
+          ? rewatches
+          : previous.rewatches
+      ..['updatedAt'] = updatedAt > previous.updatedAt
+          ? updatedAt
+          : previous.updatedAt;
+    if (rating > 0) json['rating'] = rating;
+    if (note.isNotEmpty) json['note'] = note;
+    if (tags.isNotEmpty) json['tags'] = tags;
+    if (startedDate.isNotEmpty) json['startedDate'] = startedDate;
+    if (finishedDate.isNotEmpty) json['finishedDate'] = finishedDate;
+    if (malId != null) json['malId'] = malId;
+    var current = previous.currentEpisode;
+    if (!previous.isMovie && currentEpisode > current) current = currentEpisode;
+    // The export's total wins unless it is shorter than what was watched.
+    final total = totalEpisodes != null && totalEpisodes! >= current
+        ? totalEpisodes
+        : previous.totalEpisodes != null && previous.totalEpisodes! >= current
+        ? previous.totalEpisodes
+        : null;
+    json['currentEpisode'] = current;
+    json['totalEpisodes'] = total;
+    return AnimeEntry.fromJson(json);
+  }
+
   AnimeEntry withProgress(int value, {bool log = true}) {
     final next = value.clamp(0, total ?? 100000);
     final json = toJson();
@@ -172,6 +208,13 @@ class AnimeEntry {
         ? 'watching'
         : status.name;
     json['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    // As with [withStatus], completing adds today as the finish date if
+    // there is none, so the diary and year filters include it.
+    if (json['status'] == 'completed' &&
+        status != AnimeStatus.completed &&
+        finishedDate.isEmpty) {
+      json['finishedDate'] = DateTime.now().toIso8601String().substring(0, 10);
+    }
     if (log && next != position) {
       json['history'] = [
         ...history,
@@ -239,6 +282,7 @@ class AnimeEntry {
   factory AnimeEntry.fromJson(
     Map<String, dynamic> json, {
     bool fromAnimePlanetExport = false,
+    bool fromMalExport = false,
     ({String started, String finished})? legacyDates,
   }) {
     int? number(String key, {int min = 0, int max = 100000}) {
@@ -353,6 +397,7 @@ class AnimeEntry {
       updatedAt: number('updatedAt', max: 8640000000000000),
       history: events,
       fromAnimePlanetExport: fromAnimePlanetExport,
+      fromMalExport: fromMalExport,
       legacyDates: legacyDates,
     );
   }

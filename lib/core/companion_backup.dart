@@ -13,6 +13,7 @@ import '../manga/app_state.dart' as manga;
 import '../manga/models/manga_entry.dart';
 import 'atomic_file.dart';
 import 'companion_data.dart';
+import 'zip_limits.dart';
 
 class CompanionBackupPreview {
   const CompanionBackupPreview({
@@ -222,17 +223,23 @@ class CompanionBackup {
       final files = <String, Uint8List>{};
       var size = 0;
       for (final file in archive.files) {
-        size += file.size;
         if (!file.isFile ||
             file.isSymbolicLink ||
-            size > maxBytes ||
+            size + file.size > maxBytes ||
             (!_names.contains(file.name) &&
                 file.name != 'manifest.json' &&
                 !_coverName.hasMatch(file.name) &&
                 !_snapshotName.hasMatch(file.name))) {
           throw const FormatException('Unsafe or oversized backup.');
         }
-        files[file.name] = file.content;
+        // Headers can lie about sizes; count what actually inflates.
+        final content = readZipEntry(
+          file,
+          maxBytes - size,
+          () => const FormatException('Unsafe or oversized backup.'),
+        );
+        size += content.length;
+        files[file.name] = content;
       }
       final manifest = jsonDecode(utf8.decode(files['manifest.json']!)) as Map;
       final schema = manifest['schemaVersion'];
@@ -466,6 +473,34 @@ class CompanionBackup {
             ? 'Restore stopped. Restart Companion to recover your previous libraries. The recovery backup has been kept.'
             : 'Restore could not finish. Your previous libraries have been restored.',
       );
+    }
+    await _pruneKept();
+  }
+
+  /// Copies set aside by earlier restores are kept, but only the newest
+  /// [_keptCopies] of each kind: each can be as large as a whole backup.
+  static const _keptCopies = 2;
+  Future<void> _pruneKept() async {
+    try {
+      final folder = (await _recovery).parent;
+      for (final base in [
+        p.basename((await _recovery).path),
+        p.basename((await _beforeRecovery).path),
+      ]) {
+        final kept = <(File, DateTime)>[];
+        await for (final entry in folder.list(followLinks: false)) {
+          if (entry is File &&
+              p.basename(entry.path).startsWith('$base.kept-')) {
+            kept.add((entry, await entry.lastModified()));
+          }
+        }
+        kept.sort((a, b) => b.$2.compareTo(a.$2));
+        for (final (file, _) in kept.skip(_keptCopies)) {
+          await file.delete();
+        }
+      }
+    } on FileSystemException {
+      // Tidying up never fails a restore that has already succeeded.
     }
   }
 
