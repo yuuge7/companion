@@ -383,7 +383,9 @@ class AnimeLibraryController extends LibraryController {
               entry.animeFormat.label,
               entry.season,
             ].where((value) => value.isNotEmpty).join(' · '),
-            progress: entry.isMovie
+            progress: entry.completedWithoutLength
+                ? 'Completed'
+                : entry.isMovie
                 ? '${entry.watchedMinutes} / ${entry.episodeMinutes ?? "?"} min'
                 : '${entry.currentEpisode} / ${entry.totalEpisodes ?? "?"} episodes',
             fraction: entry.progress,

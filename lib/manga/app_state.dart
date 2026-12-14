@@ -30,7 +30,19 @@ class ImportPlan {
     required this.added,
     required this.updated,
     required this.skipped,
-  });
+  }) : _planned = null;
+
+  const ImportPlan._planned(
+    this.added,
+    this.updated,
+    this.skipped,
+    this._planned,
+  );
+
+  /// What [AppState.planMerge] was given, and which version of the shelf it
+  /// compared against.
+  final ({List<MangaEntry> imported, BackupSource source, int version})?
+  _planned;
 
   bool get changesAnything => added.isNotEmpty || updated.isNotEmpty;
 }
@@ -55,6 +67,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> restoreCompanion(List<MangaEntry> incoming) async {
     await _store.save(incoming);
+    _version++;
     _entries = incoming.toList();
     _store.loadFailed = false;
     notifyListeners();
@@ -72,8 +85,13 @@ class AppState extends ChangeNotifier {
   /// replaces it with an older copy.
   int _edits = 0;
 
+  /// Changes whenever [_entries] does, also by a reload, so an [ImportPlan]
+  /// made before is not applied as it is.
+  int _version = 0;
+
   Future<void> _persist() async {
     _edits++;
+    _version++;
     try {
       await _store.save(_entries);
     } catch (_) {
@@ -94,6 +112,7 @@ class AppState extends ChangeNotifier {
     final fresh = await _store.reload();
     // A change made meanwhile is newer and already queued to be saved.
     if (edits != _edits) return;
+    _version++;
     _entries = fresh;
     notifyListeners();
   }
@@ -329,10 +348,11 @@ class AppState extends ChangeNotifier {
     BackupSource source = BackupSource.mangaCompanion,
   }) {
     final partial = source != BackupSource.mangaCompanion;
-    // A file can list the same title twice; keep its newest copy.
+    // A file can list the same title twice; keep its newest copy. Only the
+    // exact title counts: "Re:Zero" and "Re Zero" in one file are both kept.
     final byTitle = <String, MangaEntry>{};
     for (final inc in imported) {
-      final key = MangaEntry.titleKey(inc.title);
+      final key = inc.title.trim().toLowerCase();
       final seen = byTitle[key];
       if (seen == null || inc.lastUpdated > seen.lastUpdated) {
         byTitle[key] = inc;
@@ -358,8 +378,8 @@ class AppState extends ChangeNotifier {
       final mine = mineById[inc.id];
       if (mine != null && claimed.add(mine.id)) matches[key] = mine;
     }
-    for (final key in byTitle.keys) {
-      final mine = mineByKey[key];
+    for (final MapEntry(key: key, value: inc) in byTitle.entries) {
+      final mine = mineByKey[MangaEntry.titleKey(inc.title)];
       if (!matches.containsKey(key) && mine != null && claimed.add(mine.id)) {
         matches[key] = mine;
       }
@@ -426,7 +446,11 @@ class AppState extends ChangeNotifier {
         ),
       );
     }
-    return ImportPlan(added: added, updated: updated, skipped: skipped);
+    return ImportPlan._planned(added, updated, skipped, (
+      imported: imported,
+      source: source,
+      version: _version,
+    ));
   }
 
   /// Older versions saved [inc]'s start as local midnight on its UTC date.
@@ -452,13 +476,21 @@ class AppState extends ChangeNotifier {
       mine.totalVolumes == null &&
       mine.rating == inc.rating.round();
 
-  Future<void> applyMerge(ImportPlan plan) async {
+  /// Applies [plan], worked out again if the shelf changed since it was
+  /// made (an edit, or a reload while the preview was open), so it never
+  /// writes back stale copies. Returns the plan that was applied.
+  Future<ImportPlan> applyMerge(ImportPlan plan) async {
+    final planned = plan._planned;
+    if (planned != null && planned.version != _version) {
+      plan = planMerge(planned.imported, source: planned.source);
+    }
     for (final next in plan.updated) {
       final i = _entries.indexWhere((e) => e.id == next.id);
       if (i >= 0) _entries[i] = next;
     }
     _entries.addAll(plan.added);
     await _persist();
+    return plan;
   }
 
   String exportJson() => MangaStore.toExportJson(_entries);

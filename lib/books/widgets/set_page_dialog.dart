@@ -6,6 +6,7 @@ import '../models/book.dart';
 import '../services/library_model.dart';
 import '../theme/tokens.dart';
 import 'ledger.dart';
+import 'read_format_fields.dart';
 
 /// The app's daily action, reachable in one tap from the list.
 ///
@@ -78,7 +79,7 @@ class _SetPageDialogState extends State<_SetPageDialog> {
     final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(raw);
     final hours = match == null ? null : int.tryParse(match[1]!);
     final value = widget.book.isAudio
-        ? (hours == null || match == null
+        ? (hours == null || match == null || hours > maxAudioHours
               ? null
               : hours * 60 + int.parse(match[2]!))
         : int.tryParse(raw);

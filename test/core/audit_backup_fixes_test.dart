@@ -10,6 +10,8 @@ import 'package:companion/books/services/theme_notifier.dart';
 import 'package:companion/core/automatic_backup.dart';
 import 'package:companion/core/companion_backup.dart';
 import 'package:companion/core/companion_data.dart';
+import 'package:companion/core/import_text.dart';
+import 'package:companion/core/physical_collection.dart';
 import 'package:companion/film/app_state.dart' as film;
 import 'package:companion/film/storage.dart';
 import 'package:companion/manga/app_state.dart' as manga;
@@ -126,6 +128,63 @@ void main() {
     expect(
       ((made.animeState['library'] as Map)['entries'] as List).single['title'],
       'New anime',
+    );
+  });
+
+  test('a restore carries on when a snapshot is pruned mid-restore', () async {
+    final preview = await previewWithManga('Restored');
+    await data.mangaLibrary.restoreCompanion([entry('old', 'Old')]);
+    storage.vanish = true;
+    await backup.restore(preview);
+    expect(data.mangaLibrary.entries.single.title, 'Restored');
+  });
+
+  test('a file that is not a zip asks for a Companion backup', () {
+    expect(
+      () => backup.decode(Uint8List.fromList(List.filled(500, 7))),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('Choose a complete Companion backup'),
+        ),
+      ),
+    );
+  });
+
+  test(
+    'a finished restore whose journal stayed is never rolled back',
+    () async {
+      final preview = await previewWithManga('Restored');
+      await data.mangaLibrary.restoreCompanion([entry('old', 'Old')]);
+      await backup.restore(preview);
+      final journal = await storage.file('companion-restore-pending.json');
+      await journal.writeAsString('{"pending":false}');
+
+      await backup.recoverInterruptedRestore();
+
+      expect(data.mangaLibrary.entries.single.title, 'Restored');
+      expect(await journal.exists(), isFalse);
+    },
+  );
+
+  test('import text accepts Latin-1 pages and skips spanning rows', () {
+    final page =
+        '<table><tr><th>Name</th><th>Status</th><th>Eps</th></tr>'
+        '<tr><td>Caf\u00e9</td><td>Watched</td><td>12</td></tr>'
+        '<tr><td colspan="3">Exported list</td></tr></table>';
+    final decoded = jsonDecode(readImportText(latin1.encode(page))) as Map;
+    expect((decoded['entries'] as List).single['name'], 'Caf\u00e9');
+  });
+
+  test('volume ranges stop at a bounded number of parts', () {
+    expect(
+      () => PhysicalCollection.parseVolumes(List.filled(1001, '1-2').join(',')),
+      throwsFormatException,
+    );
+    expect(
+      () => PhysicalCollection.parseVolumes('99999999999999999999'),
+      throwsFormatException,
     );
   });
 

@@ -789,6 +789,7 @@ class _EditReadDialogState extends State<_EditReadDialog> {
               hasProgress:
                   widget.session.currentPage > 0 ||
                   widget.session.progress.isNotEmpty,
+              minLength: widget.session.shortestLength,
               onChanged: (v) => _edition = v,
             ),
             const SizedBox(height: Space.gutter),

@@ -2,20 +2,25 @@ import 'package:companion/books/models/book.dart';
 import 'package:companion/books/services/storage_service.dart';
 import 'package:companion/books/services/theme_notifier.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 class MemoryStorage extends StorageService {
   List<Book> saved = [];
   Map<String, dynamic> settings = {};
-  bool failSave = false, failLoad = false;
+  bool failSave = false, failLoad = false, failSnapshot = false;
   int snapshotsTaken = 0;
   ImportData? pickedImport;
+
+  /// When set, loading waits until it completes.
+  Completer<void>? loadGate;
   @override
   Future<ImportData?> pickImport() async => pickedImport;
   @override
   Future<List<File>> snapshots() async => [];
   @override
   Future<List<Book>> loadBooks() async {
+    await loadGate?.future;
     if (failLoad) throw const LibraryFormatException('Unreadable library');
     return List.of(saved);
   }
@@ -35,6 +40,7 @@ class MemoryStorage extends StorageService {
   Future<List<Book>> materialize(ImportData data) async => data.books;
   @override
   Future<void> snapshot(List<Book> books, {bool force = false}) async {
+    if (failSnapshot && !force) throw StateError('Snapshot folder full');
     snapshotsTaken++;
   }
 

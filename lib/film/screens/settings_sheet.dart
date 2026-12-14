@@ -134,12 +134,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       );
       if (picked == null) return;
       if (await picked.length() > ShelfStore.maxImportBytes) {
-        _snack('That file exceeds the 10 MB backup limit.');
+        _snack(
+          'That file exceeds the ${ShelfStore.maxImportLabel} backup limit.',
+        );
         return;
       }
       final bytes = await picked.readAsBytes();
       if (bytes.length > ShelfStore.maxImportBytes) {
-        _snack('That file exceeds the 10 MB backup limit.');
+        _snack(
+          'That file exceeds the ${ShelfStore.maxImportLabel} backup limit.',
+        );
         return;
       }
       final document = await ShelfStore.parseInBackground(utf8.decode(bytes));
@@ -387,10 +391,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 subtitle: 'Small local error log · no titles, notes or links',
                 id: 'diagnostics',
                 onTap: () async {
-                  await Clipboard.setData(
-                    ClipboardData(text: await Diagnostics.copyReport()),
-                  );
-                  _snack('Diagnostics copied.');
+                  try {
+                    await Clipboard.setData(
+                      ClipboardData(text: await Diagnostics.copyReport()),
+                    );
+                    _snack('Diagnostics copied.');
+                  } catch (_) {
+                    _snack('Could not copy diagnostics. Try again.');
+                  }
                 },
               ),
               Padding(

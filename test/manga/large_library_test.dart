@@ -134,7 +134,11 @@ void main() {
     expect(plan.added, isEmpty);
   });
 
-  testWidgets('the shelf scrolls and searches smoothly', (tester) async {
+  // Wall-clock timing: retried, because parallel suites or a busy CI runner
+  // can stretch one run past the budget. A real regression fails every time.
+  testWidgets('the shelf scrolls and searches smoothly', retry: 2, (
+    tester,
+  ) async {
     final controller = MangaLibraryController(state);
     addTearDown(controller.dispose);
     await tester.pumpWidget(

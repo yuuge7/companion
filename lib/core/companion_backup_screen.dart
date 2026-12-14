@@ -130,7 +130,7 @@ class _CompanionBackupScreenState extends State<CompanionBackupScreen>
         ? await _backup.recoveryBytes()
         : await pickCompanionBackup();
     if (bytes == null) return;
-    final preview = _backup.decode(bytes);
+    final preview = _backup.decode(bytes, recoveryCopy: recovery);
     if (mounted) setState(() => _preview = preview);
   });
   Future<void> _restore() => _run(() async {

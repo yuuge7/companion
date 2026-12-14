@@ -78,6 +78,9 @@ class _BackupScreenState extends State<BackupScreen> {
     final data = snapshot == null
         ? await library.storage.pickImport()
         : library.storage.decodeBackup(await snapshot.readAsBytes());
+    // Opened straight into an import, the library may still be loading; the
+    // preview needs it.
+    await library.settle();
     if (data == null || !mounted) return;
     setState(() => _busy = false);
     var mode = ImportMode.merge;
@@ -165,7 +168,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _busy || library.loadFailed
+            onPressed: _busy || library.loading || library.loadFailed
                 ? null
                 : () => _run(() async {
                     final path = await library.export();
@@ -176,7 +179,7 @@ class _BackupScreenState extends State<BackupScreen> {
             child: const Text('Export complete backup'),
           ),
           OutlinedButton(
-            onPressed: _busy ? null : () => _run(_import),
+            onPressed: _busy || library.loading ? null : () => _run(_import),
             child: const Text('Import / restore file'),
           ),
           const SizedBox(height: 24),
@@ -189,7 +192,7 @@ class _BackupScreenState extends State<BackupScreen> {
             children: ['json', 'csv', 'html', 'pdf']
                 .map(
                   (format) => OutlinedButton(
-                    onPressed: _busy || library.loadFailed
+                    onPressed: _busy || library.loading || library.loadFailed
                         ? null
                         : () => _run(() async {
                             final path = await ExportService(library.storage)
@@ -228,7 +231,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 '${(snapshot.length / 1024).toStringAsFixed(1)} KB · complete backup',
               ),
               trailing: PopupMenuButton<String>(
-                enabled: !_busy,
+                enabled: !_busy && !library.loading,
                 onSelected: (action) => _run(() async {
                   if (action == 'restore') {
                     await _import(snapshot.file);

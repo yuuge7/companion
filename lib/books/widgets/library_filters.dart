@@ -37,7 +37,9 @@ class _LibraryFiltersState extends State<LibraryFilters> {
       decoration: InputDecoration(labelText: label),
       items: [
         DropdownMenuItem<T>(value: null, child: const Text('All')),
-        ...values.map(
+        // An active filter stays listed after its last book is gone, so it
+        // can still be seen and cleared.
+        ...[...values, if (value != null && !values.contains(value)) value].map(
           (v) => DropdownMenuItem(
             value: v,
             child: Text(name(v), overflow: TextOverflow.ellipsis),

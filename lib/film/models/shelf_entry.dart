@@ -187,6 +187,14 @@ class ShelfEntry {
     return '$ts$tail';
   }
 
+  /// An absolute http or https address with a host.
+  static bool isWebUrl(String value) {
+    final uri = Uri.tryParse(value.trim());
+    return uri != null &&
+        const ['http', 'https'].contains(uri.scheme) &&
+        uri.host.isNotEmpty;
+  }
+
   factory ShelfEntry.blank() {
     final now = DateTime.now().millisecondsSinceEpoch;
     return ShelfEntry(id: newId(), title: '', addedAt: now, lastUpdated: now);
@@ -235,8 +243,18 @@ class ShelfEntry {
         director: json['director'] as String? ?? '',
         runtime: _asIntOrNull(json['runtime']),
         episodes: safeKind == 'series' ? episodes : null,
-        watched: safeKind == 'series' ? max(watched, 0) : 0,
-        posterUrl: json['posterUrl'] as String? ?? '',
+        // Never more episodes watched than exist, or the progress bar and
+        // the hours both over-report.
+        watched: safeKind != 'series'
+            ? 0
+            : episodes == null
+            ? max(watched, 0)
+            : watched.clamp(0, max(episodes, 0)),
+        // The poster is fetched without asking, so only a web address is
+        // kept; anything else is dropped rather than failing the row.
+        posterUrl: isWebUrl(json['posterUrl'] as String? ?? '')
+            ? json['posterUrl'] as String
+            : '',
         watchUrl: json['watchUrl'] as String? ?? '',
         status: safeStatus,
         rating: _asInt(json['rating']).clamp(0, 5),

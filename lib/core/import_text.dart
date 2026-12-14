@@ -45,7 +45,14 @@ bool _isXml(String text) => RegExp(
 
 /// Reads data only. HTML exports are never executed or loaded in a web view.
 String readImportText(Uint8List bytes) {
-  final text = utf8.decode(bytes).replaceFirst('\uFEFF', '').trim();
+  String decoded;
+  try {
+    decoded = utf8.decode(bytes);
+  } on FormatException {
+    // Older exports and pages saved on Windows can be Latin-1 or Windows-1252.
+    decoded = latin1.decode(bytes);
+  }
+  final text = decoded.replaceFirst('\uFEFF', '').trim();
   // MyAnimeList exports are XML. Any other markup is an HTML export or page,
   // which may start with any element (<div>, <table>, <meta>) or a comment.
   if (!text.startsWith('<') || _isXml(text)) return text;
@@ -95,6 +102,7 @@ String readImportText(Uint8List bytes) {
     'times watched': 'times',
     'times read': 'times',
   };
+  var incomplete = false;
   for (final table in document.querySelectorAll('table')) {
     List<String?>? headers;
     final entries = <Map<String, dynamic>>[];
@@ -121,9 +129,9 @@ String readImportText(Uint8List bytes) {
       }
       if (cells.isEmpty || cells.every((e) => e.text.trim().isEmpty)) continue;
       if (cells.length != headers.length) {
-        throw const FormatException(
-          'An export table has incomplete rows. Choose the JSON export instead.',
-        );
+        // Notes, footers and summary rows span columns; they are not titles.
+        incomplete = true;
+        continue;
       }
       entries.add({
         for (var i = 0; i < headers.length; i++)
@@ -133,6 +141,11 @@ String readImportText(Uint8List bytes) {
     if (headers != null && entries.isNotEmpty) {
       return jsonEncode({'entries': entries});
     }
+  }
+  if (incomplete) {
+    throw const FormatException(
+      'An export table has incomplete rows. Choose the JSON export instead.',
+    );
   }
   throw const FormatException(
     'No Anime-Planet list data found in this HTML file. Choose your exported JSON file instead.',

@@ -196,7 +196,11 @@ void main() {
         ],
         updatedAt: 1,
       );
-      expect(incoming.importUpdates(mine), isTrue);
+      // The row has no dates or edit time, so it is older than any local
+      // edit and a merge keeps the local copy. Applied anyway, it still
+      // keeps local-only fields.
+      expect(incoming.updatedAt, 0);
+      expect(incoming.importUpdates(mine), isFalse);
       final merged = incoming.importOver(mine);
       expect(merged.id, 'mal-7');
       expect(merged.currentEpisode, 5);

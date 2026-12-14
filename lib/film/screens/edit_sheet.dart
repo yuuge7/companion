@@ -70,6 +70,11 @@ class _EditSheet extends StatefulWidget {
 }
 
 class _EditSheetState extends State<_EditSheet> {
+  bool _dirty = false;
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
   late final TextEditingController _title;
   late final TextEditingController _year;
   late final TextEditingController _runtime;
@@ -169,23 +174,32 @@ class _EditSheetState extends State<_EditSheet> {
       ..sort(Viewing.compare);
     // Something filed straight under "seen" has usually just been watched.
     if (_status == 'seen' && _viewings.isEmpty) _viewings.add(Viewing.now());
+    // Controllers also notify on cursor moves; only typed text counts.
+    for (final c in _controllers) {
+      final initial = c.text;
+      c.addListener(() {
+        if (c.text != initial) _markDirty();
+      });
+    }
   }
+
+  List<TextEditingController> get _controllers => [
+    _title,
+    _year,
+    _runtime,
+    _episodes,
+    _watched,
+    _director,
+    _posterUrl,
+    _watchUrl,
+    _note,
+    _tags,
+    _seasons,
+  ];
 
   @override
   void dispose() {
-    for (final c in [
-      _title,
-      _year,
-      _runtime,
-      _episodes,
-      _watched,
-      _director,
-      _posterUrl,
-      _watchUrl,
-      _note,
-      _tags,
-      _seasons,
-    ]) {
+    for (final c in _controllers) {
       c.dispose();
     }
     super.dispose();
@@ -222,6 +236,11 @@ class _EditSheetState extends State<_EditSheet> {
     entry.runtime = int.tryParse(_runtime.text.trim());
     entry.director = _director.text.trim();
     entry.posterUrl = _posterUrl.text.trim();
+    // The poster is fetched without asking, so it has to be a web address.
+    if (entry.posterUrl.isNotEmpty && !ShelfEntry.isWebUrl(entry.posterUrl)) {
+      setState(() => _formError = 'Poster URL must start with http or https.');
+      return;
+    }
     entry.watchUrl = _watchUrl.text.trim();
     entry.note = _note.text.trim();
     entry.tags = _tags.text
@@ -344,6 +363,8 @@ class _EditSheetState extends State<_EditSheet> {
       if (add != true || !mounted) return;
     }
     if (!mounted) return;
+    // A second tap before the route is gone would pop the page beneath.
+    _saving = true;
     Navigator.of(context).pop(entry);
   }
 
@@ -673,93 +694,51 @@ class _EditSheetState extends State<_EditSheet> {
         : MediaQuery.viewInsetsOf(context);
     final maxHeight =
         MediaQuery.sizeOf(context).height * (widget.fullPage ? 1 : .9);
-    return Padding(
-      padding: EdgeInsets.only(bottom: insets.bottom),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: SheetScaffold(
-          title: isEdit ? 'Edit title' : 'Add a title',
-          showHeader: !widget.fullPage,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // First, because it decides what the rest of the form even
-                // asks for.
-                const SizedBox(height: 8),
-                _segments(
-                  const [('film', 'Film'), ('series', 'Series')],
-                  _kind,
-                  (v) => setState(() => _kind = v),
-                ),
-                const SizedBox(height: 22),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: _saving ? null : _lookup,
-                    icon: const Icon(Icons.search),
-                    label: Text(isSeries ? 'Find a series' : 'Find a film'),
+    return UnsavedChangesGuard(
+      dirty: _dirty,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: insets.bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SheetScaffold(
+            title: isEdit ? 'Edit title' : 'Add a title',
+            showHeader: !widget.fullPage,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // First, because it decides what the rest of the form even
+                  // asks for.
+                  const SizedBox(height: 8),
+                  _segments(
+                    const [('film', 'Film'), ('series', 'Series')],
+                    _kind,
+                    (v) => setState(() => _kind = v),
                   ),
-                ),
-                const SizedBox(height: 16),
-                _field(
-                  label: 'Title',
-                  controller: _title,
-                  hint: isSeries ? 'Mr. Robot' : 'Heat',
-                  autofocus: !isEdit,
-                  capitalization: TextCapitalization.words,
-                  errorText: _titleError,
-                  onChanged: (_) {
-                    if (_titleError != null) {
-                      setState(() => _titleError = null);
-                    }
-                  },
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _field(
-                        label: isSeries ? 'First aired' : 'Year',
-                        controller: _year,
-                        hint: isSeries ? '2015' : '1995',
-                        numeric: true,
-                        keyboardType: TextInputType.number,
-                        errorText: _yearError,
-                        onChanged: (_) {
-                          if (_yearError != null) {
-                            setState(() => _yearError = null);
-                          }
-                        },
-                      ),
+                  const SizedBox(height: 22),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _saving ? null : _lookup,
+                      icon: const Icon(Icons.search),
+                      label: Text(isSeries ? 'Find a series' : 'Find a film'),
                     ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: _field(
-                        // The unit is the whole point: the shelf sorts by
-                        // what one sitting costs, and for a series that is
-                        // an episode.
-                        label: isSeries
-                            ? 'Minutes an episode'
-                            : 'Runtime, minutes',
-                        controller: _runtime,
-                        hint: isSeries ? '45' : '170',
-                        numeric: true,
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ],
-                ),
-                if (isSeries) ...[
-                  const SizedBox(height: 18),
+                  ),
+                  const SizedBox(height: 16),
                   _field(
-                    label: 'Episodes per season · optional',
-                    controller: _seasons,
-                    hint: '10, 10, 8',
-                    keyboardType: TextInputType.text,
+                    label: 'Title',
+                    controller: _title,
+                    hint: isSeries ? 'Mr. Robot' : 'Heat',
+                    autofocus: !isEdit,
+                    capitalization: TextCapitalization.words,
+                    errorText: _titleError,
+                    onChanged: (_) {
+                      if (_titleError != null) {
+                        setState(() => _titleError = null);
+                      }
+                    },
                   ),
                   const SizedBox(height: 18),
                   Row(
@@ -767,99 +746,144 @@ class _EditSheetState extends State<_EditSheet> {
                     children: [
                       Expanded(
                         child: _field(
-                          label: 'Episodes',
-                          controller: _episodes,
-                          hint: 'blank if still running',
+                          label: isSeries ? 'First aired' : 'Year',
+                          controller: _year,
+                          hint: isSeries ? '2015' : '1995',
                           numeric: true,
                           keyboardType: TextInputType.number,
+                          errorText: _yearError,
+                          onChanged: (_) {
+                            if (_yearError != null) {
+                              setState(() => _yearError = null);
+                            }
+                          },
                         ),
                       ),
                       const SizedBox(width: 18),
                       Expanded(
                         child: _field(
-                          label: 'Episodes watched',
-                          controller: _watched,
-                          hint: '0',
+                          // The unit is the whole point: the shelf sorts by
+                          // what one sitting costs, and for a series that is
+                          // an episode.
+                          label: isSeries
+                              ? 'Minutes an episode'
+                              : 'Runtime, minutes',
+                          controller: _runtime,
+                          hint: isSeries ? '45' : '170',
                           numeric: true,
                           keyboardType: TextInputType.number,
                         ),
                       ),
                     ],
                   ),
-                ],
-                const SizedBox(height: 18),
-                _field(
-                  label: isSeries ? 'Created by' : 'Director',
-                  controller: _director,
-                  hint: isSeries ? 'Sam Esmail' : 'Michael Mann',
-                  capitalization: TextCapitalization.words,
-                ),
-                const SizedBox(height: 18),
-                _field(
-                  label: 'Where you watch it',
-                  controller: _watchUrl,
-                  hint: 'https://…',
-                  keyboardType: TextInputType.url,
-                ),
-                const SizedBox(height: 18),
-                _field(
-                  label: 'Poster image link',
-                  controller: _posterUrl,
-                  hint: 'https://…',
-                  keyboardType: TextInputType.url,
-                ),
-                const SizedBox(height: 18),
-                _field(
-                  label: 'What you thought',
-                  controller: _note,
-                  hint: 'One line, for when it comes up again',
-                  maxLines: 2,
-                  capitalization: TextCapitalization.sentences,
-                ),
-                const SizedBox(height: 18),
-                _field(
-                  label: 'Tags · comma separated',
-                  controller: _tags,
-                  hint: 'with family, Criterion, cinema only',
-                ),
-                const SizedBox(height: 22),
-                const SizedBox(height: 8),
-                _segments(
-                  const [
-                    ('watchlist', 'Watchlist'),
-                    ('seen', 'Seen'),
-                    ('bailed', 'Bailed'),
+                  if (isSeries) ...[
+                    const SizedBox(height: 18),
+                    _field(
+                      label: 'Episodes per season · optional',
+                      controller: _seasons,
+                      hint: '10, 10, 8',
+                      keyboardType: TextInputType.text,
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _field(
+                            label: 'Episodes',
+                            controller: _episodes,
+                            hint: 'blank if still running',
+                            numeric: true,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: _field(
+                            label: 'Episodes watched',
+                            controller: _watched,
+                            hint: '0',
+                            numeric: true,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
-                  _status,
-                  (v) => setState(() {
-                    _status = v;
-                    // Moving something onto the seen shelf means it was
-                    // watched; the log needs a first entry to hold that.
-                    if (v == 'seen' && _viewings.isEmpty) {
-                      _viewings.add(Viewing.now());
-                    }
-                  }),
-                ),
-                // Sits directly under the control that summons it, so the
-                // form reshapes where you are already looking.
-                if (isSeen || _viewings.isNotEmpty) _viewingLog(),
-                const SizedBox(height: 26),
-                if (_formError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      _formError!,
-                      style: Type.bodySm.copyWith(color: context.tk.danger),
+                  const SizedBox(height: 18),
+                  _field(
+                    label: isSeries ? 'Created by' : 'Director',
+                    controller: _director,
+                    hint: isSeries ? 'Sam Esmail' : 'Michael Mann',
+                    capitalization: TextCapitalization.words,
+                  ),
+                  const SizedBox(height: 18),
+                  _field(
+                    label: 'Where you watch it',
+                    controller: _watchUrl,
+                    hint: 'https://…',
+                    keyboardType: TextInputType.url,
+                  ),
+                  const SizedBox(height: 18),
+                  _field(
+                    label: 'Poster image link',
+                    controller: _posterUrl,
+                    hint: 'https://…',
+                    keyboardType: TextInputType.url,
+                  ),
+                  const SizedBox(height: 18),
+                  _field(
+                    label: 'What you thought',
+                    controller: _note,
+                    hint: 'One line, for when it comes up again',
+                    maxLines: 2,
+                    capitalization: TextCapitalization.sentences,
+                  ),
+                  const SizedBox(height: 18),
+                  _field(
+                    label: 'Tags · comma separated',
+                    controller: _tags,
+                    hint: 'with family, Criterion, cinema only',
+                  ),
+                  const SizedBox(height: 22),
+                  const SizedBox(height: 8),
+                  _segments(
+                    const [
+                      ('watchlist', 'Watchlist'),
+                      ('seen', 'Seen'),
+                      ('bailed', 'Bailed'),
+                    ],
+                    _status,
+                    (v) => setState(() {
+                      _status = v;
+                      // Moving something onto the seen shelf means it was
+                      // watched; the log needs a first entry to hold that.
+                      if (v == 'seen' && _viewings.isEmpty) {
+                        _viewings.add(Viewing.now());
+                      }
+                    }),
+                  ),
+                  // Sits directly under the control that summons it, so the
+                  // form reshapes where you are already looking.
+                  if (isSeen || _viewings.isNotEmpty) _viewingLog(),
+                  const SizedBox(height: 26),
+                  if (_formError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        _formError!,
+                        style: Type.bodySm.copyWith(color: context.tk.danger),
+                      ),
+                    ),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _save,
+                      child: Text(isEdit ? 'Save changes' : 'Add to shelf'),
                     ),
                   ),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: _save,
-                    child: Text(isEdit ? 'Save changes' : 'Add to shelf'),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

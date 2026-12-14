@@ -2,6 +2,7 @@ import '../core/import_text.dart';
 
 import 'dart:convert';
 import 'dart:io' show gzip;
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import '../core/backup_type.dart';
@@ -212,13 +213,26 @@ List<MangaEntry>? parseMalXml(String xml) {
         addedAt: started ?? now,
         startedAt: started,
         finishedAt: status == ShelfStatus.read ? finished : null,
-        // The export has no "last changed" time. A finish date is the best
-        // stand-in for finished titles; anything else counts as just now.
-        lastUpdated: _isClosed(status) && finished != null ? finished : now,
+        // The export has no "last changed" or export time (some exporters
+        // add my_last_updated). Otherwise a row is only as new as its own
+        // dates, so importing an old export again never undoes newer edits.
+        lastUpdated:
+            _malUpdated(block, now) ??
+            (_isClosed(status) && finished != null
+                ? finished
+                : [started, finished].whereType<int>().fold(0, max)),
       ),
     );
   }
   return out;
+}
+
+/// `my_last_updated` in seconds, as some exporters write it; never later
+/// than [now].
+int? _malUpdated(String block, int now) {
+  final seconds = int.tryParse(_xmlField(block, 'my_last_updated').trim());
+  if (seconds == null || seconds <= 0) return null;
+  return min(seconds * 1000, now);
 }
 
 /// MAL writes statuses as words, some third-party exports as numbers.

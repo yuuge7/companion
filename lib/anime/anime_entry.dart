@@ -92,7 +92,14 @@ class AnimeEntry {
   int get position => isMovie ? watchedMinutes : currentEpisode;
   int? get total => isMovie ? episodeMinutes : totalEpisodes;
   String get unit => isMovie ? 'min' : 'ep';
-  String get progressLabel => '$position / ${total ?? "?"} $unit';
+
+  /// Completed with no progress or length known, as MyAnimeList exports
+  /// movies: "0 / ?" would read as unwatched.
+  bool get completedWithoutLength =>
+      status == AnimeStatus.completed && total == null && position == 0;
+  String get progressLabel => completedWithoutLength
+      ? 'Completed'
+      : '$position / ${total ?? "?"} $unit';
   double? get progress =>
       total == null ? null : (position / total!).clamp(0, 1);
   int? get minutesSpent => isMovie
@@ -209,10 +216,11 @@ class AnimeEntry {
         : status.name;
     json['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
     // As with [withStatus], completing adds today as the finish date if
-    // there is none, so the diary and year filters include it.
+    // there is none, so the diary and year filters include it. Finishing a
+    // rewatch records when it ended, as Anime-Planet's completed date does.
     if (json['status'] == 'completed' &&
         status != AnimeStatus.completed &&
-        finishedDate.isEmpty) {
+        (finishedDate.isEmpty || rewatches > 0)) {
       json['finishedDate'] = DateTime.now().toIso8601String().substring(0, 10);
     }
     if (log && next != position) {
@@ -278,6 +286,20 @@ class AnimeEntry {
     'updatedAt': updatedAt,
     'history': history,
   };
+
+  static final _datePattern = RegExp(r'^\d{4}(-\d{2}(-\d{2})?)?$');
+
+  /// Whether [value] is empty or a real YYYY, YYYY-MM or YYYY-MM-DD date.
+  static bool isValidDate(String value) {
+    if (value.isEmpty) return true;
+    if (!_datePattern.hasMatch(value)) return false;
+    final parts = value.split('-').map(int.parse).toList();
+    return parts[0] >= 1 &&
+        (parts.length < 2 || (parts[1] >= 1 && parts[1] <= 12)) &&
+        (parts.length < 3 ||
+            (parts[2] >= 1 &&
+                parts[2] <= DateTime(parts[0], parts[1] + 1, 0).day));
+  }
 
   factory AnimeEntry.fromJson(
     Map<String, dynamic> json, {
@@ -354,21 +376,10 @@ class AnimeEntry {
     }).toList();
     String date(String key) {
       final value = text(key, 10);
-      if (value.isNotEmpty) {
-        if (!RegExp(r'^\d{4}(-\d{2}(-\d{2})?)?$').hasMatch(value)) {
-          throw FormatException(
-            'Invalid $key. Use YYYY, YYYY-MM or YYYY-MM-DD.',
-          );
-        }
-        final parts = value.split('-').map(int.parse).toList();
-        if (parts[0] < 1 ||
-            (parts.length > 1 && (parts[1] < 1 || parts[1] > 12)) ||
-            (parts.length > 2 &&
-                (parts[2] < 1 ||
-                    parts[2] > DateTime(parts[0], parts[1] + 1, 0).day))) {
-          throw FormatException('Invalid $key.');
-        }
+      if (value.isNotEmpty && !_datePattern.hasMatch(value)) {
+        throw FormatException('Invalid $key. Use YYYY, YYYY-MM or YYYY-MM-DD.');
       }
+      if (!isValidDate(value)) throw FormatException('Invalid $key.');
       return value;
     }
 
@@ -413,6 +424,7 @@ class AnimeImportIndex {
   final entries = <AnimeEntry>[];
   // Positions in [entries], in order, so the first match is the same one.
   final _byId = <String, List<int>>{};
+  final _byMalId = <String, List<int>>{};
   final _byIdentity = <String, List<int>>{};
   final _byTitle = <String, List<int>>{};
 
@@ -422,12 +434,27 @@ class AnimeImportIndex {
   int matchIndex(AnimeEntry entry) {
     final exact = _byId[entry.id];
     if (exact != null) return exact.first;
+    // A title merged from an earlier MyAnimeList import keeps its own id.
+    final sameMal = entry.malId == null ? null : _byMalId['${entry.malId}'];
+    if (sameMal != null) return sameMal.first;
     final sameIdentity = _byIdentity[entry.identity];
     if (sameIdentity != null) return sameIdentity.first;
+    final sameTitle = _byTitle[_title(entry)];
+    if (sameTitle == null) return -1;
+    if (entry.fromMalExport) {
+      // MAL lacks the year. Only match an unambiguous title of this format
+      // that is not a different MAL anime.
+      final candidates = sameTitle.where((i) {
+        final e = entries[i];
+        return e.malId == null &&
+            (e.animeFormat == entry.animeFormat ||
+                e.animeFormat == AnimeFormat.unknown);
+      }).toList();
+      return candidates.length == 1 ? candidates.single : -1;
+    }
     if (!entry.fromAnimePlanetExport) return -1;
     // AP lacks format/year. Only match an existing title when it is unambiguous.
-    final sameTitle = _byTitle[_title(entry)];
-    return sameTitle != null && sameTitle.length == 1 ? sameTitle.single : -1;
+    return sameTitle.length == 1 ? sameTitle.single : -1;
   }
 
   AnimeEntry? match(AnimeEntry entry) {
@@ -448,6 +475,7 @@ class AnimeImportIndex {
 
   Iterable<(Map<String, List<int>>, String)> _keys(AnimeEntry entry) => [
     (_byId, entry.id),
+    if (entry.malId != null) (_byMalId, '${entry.malId}'),
     (_byIdentity, entry.identity),
     (_byTitle, _title(entry)),
   ];

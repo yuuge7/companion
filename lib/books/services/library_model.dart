@@ -35,19 +35,24 @@ class LibraryModel extends ChangeNotifier {
       _books.firstWhere((b) => b.id == book.id, orElse: () => book);
   Book? byId(String id) => books.where((b) => b.id == id).firstOrNull;
 
-  Future<void> load() async {
+  Future<void> load() {
     loading = true;
     notifyListeners();
-    try {
-      _books = await storage.loadBooks();
-      loadFailed = false;
-    } catch (e) {
-      loadFailed = true;
-      await storage.logError('load', e);
-    }
-    loading = false;
-    notifyListeners();
-    await refreshWidget();
+    // Queued like _mutate, so no change acts on the library before it is read.
+    final result = _queue.then((_) async {
+      try {
+        _books = await storage.loadBooks();
+        loadFailed = false;
+      } catch (e) {
+        loadFailed = true;
+        await storage.logError('load', e);
+      }
+      loading = false;
+      notifyListeners();
+      await refreshWidget();
+    });
+    _queue = result.then<void>((_) {}, onError: (_) {});
+    return result;
   }
 
   Future<bool> _mutate(
@@ -68,7 +73,12 @@ class LibraryModel extends ChangeNotifier {
             .toList();
         storage.validate(next);
         if (autoSnapshots && !loadFailed && _books.isNotEmpty) {
-          await storage.snapshot(_books);
+          try {
+            await storage.snapshot(_books);
+          } catch (e) {
+            // A missed daily snapshot must not block the change itself.
+            await storage.logError('snapshot', e);
+          }
         }
         await storage.saveBooks(next);
         _books = next;
@@ -167,7 +177,12 @@ class LibraryModel extends ChangeNotifier {
         // A read started since the move is newer than the undo; keep it.
         final earlier = {for (final s in before.sessions) s.id};
         if (b.sessions.any((s) => !earlier.contains(s.id))) return b;
-        return b.copyWith(status: before.status, sessions: before.sessions);
+        // Only the removed read comes back; finished reads keep later edits.
+        final open = before.openSession;
+        return b.copyWith(
+          status: before.status,
+          sessions: [...b.sessions.where((s) => s.id != open?.id), ?open],
+        );
       }).toList(),
     );
   }
@@ -283,8 +298,9 @@ class LibraryModel extends ChangeNotifier {
                     progress: [
                       ...s.progress,
                       if (page != s.currentPage)
+                        // Dated at the finish, so the pages count there.
                         ProgressEntry(
-                          date: DateTime.now(),
+                          date: end,
                           page: page,
                           fromPage: s.currentPage,
                         ),

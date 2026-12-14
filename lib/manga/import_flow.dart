@@ -86,13 +86,14 @@ Future<ImportOutcome?> pickAndImport(
       before,
     );
   }
-  await state.applyMerge(plan);
+  // Worked out again if the shelf changed while the preview was open.
+  final applied = await state.applyMerge(plan);
   return ImportOutcome(
-    'Merged: ${plan.added.length} added, ${plan.updated.length} updated'
+    'Merged: ${applied.added.length} added, ${applied.updated.length} updated'
     '$skipped',
     before,
     ids: {
-      for (final e in [...plan.added, ...plan.updated]) e.id,
+      for (final e in [...applied.added, ...applied.updated]) e.id,
     },
   );
 }

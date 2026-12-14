@@ -44,7 +44,9 @@ class TrashEntry {
 /// Every subsequent commit replaces a flushed temporary file atomically.
 class ShelfStore {
   static const legacyKey = 'film-entries-v1';
-  static const maxImportBytes = 10 * 1024 * 1024;
+  // Exports are compact JSON; 20,000 fully annotated titles fit well inside.
+  static const maxImportBytes = 50 * 1024 * 1024;
+  static const maxImportLabel = '50 MB';
   static const maxEntries = 20000;
   static const appVersion = String.fromEnvironment(
     'FLUTTER_BUILD_NAME',
@@ -209,13 +211,108 @@ class ShelfStore {
     return write;
   }
 
+  /// Every bound a row from a file must meet. Companion restores reuse it so
+  /// both ways in hold the shelf to the same rules.
+  static ShelfEntry parseRow(dynamic row) {
+    if (row is! Map<String, dynamic>) {
+      throw const FormatException('Expected an object');
+    }
+    if (row['title'] is! String || (row['title'] as String).trim().isEmpty) {
+      throw const FormatException('Missing title');
+    }
+    if ((row['title'] as String).length > 1000) {
+      throw const FormatException('Title is too long');
+    }
+    for (final field in [
+      'year',
+      'runtime',
+      'episodes',
+      'watched',
+      'rating',
+      'plays',
+      'watchedAt',
+      'addedAt',
+      'lastUpdated',
+    ]) {
+      final value = row[field];
+      final number = value == null ? null : num.tryParse('$value');
+      if (value != null &&
+          (number == null ||
+              !number.isFinite ||
+              number.abs() > 8640000000000000)) {
+        throw FormatException('Invalid $field number');
+      }
+    }
+    for (final field in ['tags', 'seasons', 'viewings']) {
+      if (row[field] != null && row[field] is! List) {
+        throw FormatException('Invalid $field list');
+      }
+    }
+    if ((row['tags'] is List && (row['tags'] as List).length > 100) ||
+        (row['seasons'] is List && (row['seasons'] as List).length > 1000)) {
+      throw const FormatException('Too many tags or seasons');
+    }
+    if (row['tags'] is List && (row['tags'] as List).any((t) => t is! String)) {
+      throw const FormatException('Tags must be text');
+    }
+    if (row['seasons'] is List &&
+        (row['seasons'] as List).any(
+          (n) =>
+              (int.tryParse('$n') ?? 0) < 1 ||
+              (int.tryParse('$n') ?? 0) > 10000,
+        )) {
+      throw const FormatException('Invalid season length');
+    }
+    if (row['viewings'] is List) {
+      for (final viewing in row['viewings'] as List) {
+        if (viewing is! Map<String, dynamic>) {
+          throw const FormatException('Invalid viewing');
+        }
+        final at = viewing['at'];
+        if (at != null &&
+            (num.tryParse('$at') == null ||
+                num.parse('$at').abs() > 8640000000000000)) {
+          throw const FormatException('Invalid viewing date');
+        }
+      }
+    }
+    if (row['plays'] != null &&
+        (num.tryParse('${row['plays']}') ?? 0) > 10000) {
+      throw const FormatException('Too many legacy viewings');
+    }
+    if (row['viewings'] is List && (row['viewings'] as List).length > 10000) {
+      throw const FormatException('Too many viewings');
+    }
+    final entry = ShelfEntry.fromJson(row);
+    if (entry.runtime != null &&
+        (entry.runtime! <= 0 || entry.runtime! > 100000)) {
+      throw const FormatException('Invalid runtime');
+    }
+    if (entry.episodes != null &&
+        (entry.episodes! <= 0 || entry.episodes! > 100000)) {
+      throw const FormatException('Invalid episode count');
+    }
+    // fromJson clamps progress, so the file's own figure is the one checked.
+    if (entry.episodes != null &&
+        (num.tryParse('${row['watched'] ?? 0}') ?? 0) > entry.episodes!) {
+      throw const FormatException('Progress exceeds episode count');
+    }
+    // Year is optional: one outside the form's range is dropped rather
+    // than costing the row, so a shelf that already holds one still
+    // round-trips through its own backups.
+    if (entry.year != null && (entry.year! < 1870 || entry.year! > 2999)) {
+      entry.year = null;
+    }
+    return entry;
+  }
+
   static ImportDocument parseDocument(String raw) {
     if (raw.length > maxImportBytes ||
         utf8.encode(raw).length > maxImportBytes) {
       return const ImportDocument(
         [],
         [],
-        'This file is larger than the 10 MB limit.',
+        'This file is larger than the $maxImportLabel limit.',
       );
     }
     // utf8.decode keeps a byte order mark, which jsonDecode rejects.
@@ -268,92 +365,7 @@ class ShelfStore {
 
       for (var i = 0; i < decoded.length; i++) {
         try {
-          final row = decoded[i];
-          if (row is! Map<String, dynamic>) {
-            throw const FormatException('Expected an object');
-          }
-          if (row['title'] is! String ||
-              (row['title'] as String).trim().isEmpty) {
-            throw const FormatException('Missing title');
-          }
-          if ((row['title'] as String).length > 1000) {
-            throw const FormatException('Title is too long');
-          }
-          for (final field in [
-            'year',
-            'runtime',
-            'episodes',
-            'watched',
-            'rating',
-            'plays',
-            'watchedAt',
-            'addedAt',
-            'lastUpdated',
-          ]) {
-            final value = row[field];
-            final number = value == null ? null : num.tryParse('$value');
-            if (value != null &&
-                (number == null ||
-                    !number.isFinite ||
-                    number.abs() > 8640000000000000)) {
-              throw FormatException('Invalid $field number');
-            }
-          }
-          for (final field in ['tags', 'seasons', 'viewings']) {
-            if (row[field] != null && row[field] is! List) {
-              throw FormatException('Invalid $field list');
-            }
-          }
-          if ((row['tags'] is List && (row['tags'] as List).length > 100) ||
-              (row['seasons'] is List &&
-                  (row['seasons'] as List).length > 1000)) {
-            throw const FormatException('Too many tags or seasons');
-          }
-          if (row['tags'] is List &&
-              (row['tags'] as List).any((t) => t is! String)) {
-            throw const FormatException('Tags must be text');
-          }
-          if (row['seasons'] is List &&
-              (row['seasons'] as List).any(
-                (n) =>
-                    (int.tryParse('$n') ?? 0) < 1 ||
-                    (int.tryParse('$n') ?? 0) > 10000,
-              )) {
-            throw const FormatException('Invalid season length');
-          }
-          if (row['viewings'] is List) {
-            for (final viewing in row['viewings'] as List) {
-              if (viewing is! Map<String, dynamic>) {
-                throw const FormatException('Invalid viewing');
-              }
-              final at = viewing['at'];
-              if (at != null &&
-                  (num.tryParse('$at') == null ||
-                      num.parse('$at').abs() > 8640000000000000)) {
-                throw const FormatException('Invalid viewing date');
-              }
-            }
-          }
-          if (row['plays'] != null &&
-              (num.tryParse('${row['plays']}') ?? 0) > 10000) {
-            throw const FormatException('Too many legacy viewings');
-          }
-          if (row['viewings'] is List &&
-              (row['viewings'] as List).length > 10000) {
-            throw const FormatException('Too many viewings');
-          }
-          final entry = ShelfEntry.fromJson(row);
-          if (entry.runtime != null &&
-              (entry.runtime! <= 0 || entry.runtime! > 100000)) {
-            throw const FormatException('Invalid runtime');
-          }
-          if (entry.episodes != null &&
-              (entry.episodes! <= 0 || entry.episodes! > 100000)) {
-            throw const FormatException('Invalid episode count');
-          }
-          if (entry.episodes != null && entry.watched > entry.episodes!) {
-            throw const FormatException('Progress exceeds episode count');
-          }
+          final entry = parseRow(decoded[i]);
           if (ids.contains(entry.id)) {
             throw const FormatException('Duplicate title in this file');
           }
@@ -387,20 +399,21 @@ class ShelfStore {
     return result.valid ? result.entries : null;
   }
 
-  static String toExportJson(List<ShelfEntry> entries) =>
-      const JsonEncoder.withIndent('  ').convert({
-        'app': 'Screen Companion',
-        'schemaVersion': 2,
-        'exportedAt': DateTime.now().toUtc().toIso8601String(),
-        'appVersion': appVersion,
-        'count': entries.length,
-        'entries': entries.map((e) => e.toJson()).toList(),
-      });
+  static String toExportJson(List<ShelfEntry> entries) => jsonEncode({
+    'app': 'Screen Companion',
+    'schemaVersion': 2,
+    'exportedAt': DateTime.now().toUtc().toIso8601String(),
+    'appVersion': appVersion,
+    'count': entries.length,
+    'entries': entries.map((e) => e.toJson()).toList(),
+  });
+
+  static final _formulaStart = RegExp(r'^[=+\-@\t\r]');
 
   static String toCsv(List<ShelfEntry> entries) {
     String cell(Object? v) {
       var value = v?.toString() ?? '';
-      if (RegExp(r'^[=+\-@\t\r]').hasMatch(value)) value = "'$value";
+      if (_formulaStart.hasMatch(value)) value = "'$value";
       return '"${value.replaceAll('"', '""')}"';
     }
 

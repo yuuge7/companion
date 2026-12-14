@@ -48,6 +48,10 @@ class CompanionBackup {
   CompanionBackup(this.data);
   final CompanionData data;
   static const maxBytes = 150 * 1024 * 1024;
+
+  /// Rollback copies never leave the device, so a library past [maxBytes]
+  /// can still be restored over.
+  static const maxRecoveryBytes = 512 * 1024 * 1024;
   static const _maxFiles = 20000;
   static const _tooLarge = FormatException(
     'Complete backup exceeds 150 MB. Export individual libraries instead.',
@@ -66,6 +70,8 @@ class CompanionBackup {
       data.books.storage.file('companion-before-restore.companion');
   Future<File> get _journal =>
       data.books.storage.file('companion-restore-pending.json');
+  // Written when a finished restore could not delete its journal.
+  static const _finishedJournal = '{"pending":false}';
   // The libraries as an interrupted restore left them, while recovering.
   Future<File> get _beforeRecovery =>
       data.books.storage.file('companion-before-recovery.companion');
@@ -137,7 +143,7 @@ class CompanionBackup {
         ...files.values,
         ...covers.values,
       ].fold<int>(0, (sum, bytes) => sum + bytes.length);
-      if (size > maxBytes) throw _tooLarge;
+      if (size > (recoveryCopy ? maxRecoveryBytes : maxBytes)) throw _tooLarge;
     }
 
     files['books.bcbackup'] = storage.detachCovers(
@@ -207,7 +213,9 @@ class CompanionBackup {
     }
   }
 
-  CompanionBackupPreview decode(Uint8List bytes) {
+  /// [recoveryCopy] allows the larger size of an on-device rollback copy.
+  CompanionBackupPreview decode(Uint8List bytes, {bool recoveryCopy = false}) {
+    final maxBytes = recoveryCopy ? maxRecoveryBytes : CompanionBackup.maxBytes;
     try {
       if (bytes.length > maxBytes) {
         throw const FormatException('Backup exceeds 150 MB.');
@@ -215,6 +223,11 @@ class CompanionBackup {
       final decoder = ZipDecoder();
       final archive = decoder.decodeBytes(bytes);
       final headers = decoder.directory.fileHeaders;
+      if (headers.isEmpty) {
+        throw const FormatException(
+          'Choose a complete Companion backup (.companion).',
+        );
+      }
       if (headers.length < _names.length + 1 ||
           headers.length > _maxFiles ||
           headers.map((e) => e.filename).toSet().length != headers.length) {
@@ -359,15 +372,23 @@ class CompanionBackup {
   }
 
   /// Whether [create] would include this snapshot.
-  Future<bool> _canBackUp(File snapshot) async {
+  /// Null when [snapshot] was pruned after it was listed: there is nothing
+  /// left to keep or delete.
+  Future<bool?> _canBackUp(File snapshot) async {
     if (!_snapshotName.hasMatch(
-          'book-snapshots/${p.basename(snapshot.path)}',
-        ) ||
-        await snapshot.length() > StorageService.maxImportBytes) {
+      'book-snapshots/${p.basename(snapshot.path)}',
+    )) {
       return false;
     }
+    final Uint8List? bytes;
     try {
-      data.books.storage.decodeBackup(await snapshot.readAsBytes());
+      bytes = await _readSnapshot(snapshot);
+    } on FileSystemException {
+      return false;
+    }
+    if (bytes == null) return await snapshot.exists() ? false : null;
+    try {
+      data.books.storage.decodeBackup(bytes);
       return true;
     } catch (_) {
       return false;
@@ -382,7 +403,9 @@ class CompanionBackup {
       );
       final storage = data.books.storage;
       for (final existing in await storage.snapshots()) {
-        if (await _canBackUp(existing)) {
+        final canBackUp = await _canBackUp(existing);
+        if (canBackUp == null) continue;
+        if (canBackUp) {
           if (!preview.bookSnapshots.containsKey(p.basename(existing.path))) {
             await existing.delete();
           }
@@ -441,7 +464,7 @@ class CompanionBackup {
     // A library that could not be read is empty in this copy. Restoring
     // keeps its damaged file next to it, so nothing is lost.
     final beforeBytes = await _create(recoveryCopy: true);
-    final before = decode(beforeBytes);
+    final before = decode(beforeBytes, recoveryCopy: true);
     await _setAsideOldCopy();
     // The copy from an earlier restore may be all that is left of the
     // libraries before it, so it is set aside rather than replaced.
@@ -457,7 +480,6 @@ class CompanionBackup {
       for (final step in _steps(preview)) {
         await step();
       }
-      await (await _journal).delete();
     } catch (_) {
       var rollbackFailed = false;
       for (final step in _steps(before)) {
@@ -474,7 +496,27 @@ class CompanionBackup {
             : 'Restore could not finish. Your previous libraries have been restored.',
       );
     }
+    // Every step succeeded: a journal that cannot be deleted must not roll
+    // back the finished restore, now or when the app next starts.
+    final journal = await _journal;
+    try {
+      await journal.delete();
+    } on FileSystemException {
+      try {
+        await atomicWrite(journal, utf8.encode(_finishedJournal));
+      } on FileSystemException {
+        // Nothing more can be done; the restore itself has finished.
+      }
+    }
     await _pruneKept();
+  }
+
+  static Future<bool> _isFinished(File journal) async {
+    try {
+      return await journal.readAsString() == _finishedJournal;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// Copies set aside by earlier restores are kept, but only the newest
@@ -518,7 +560,11 @@ class CompanionBackup {
       await _setAsideOldCopy();
       return;
     }
-    final previous = decode(await recoveryBytes());
+    if (await _isFinished(journal)) {
+      await journal.delete();
+      return;
+    }
+    final previous = decode(await recoveryBytes(), recoveryCopy: true);
     for (final step in _steps(previous)) {
       await step();
     }

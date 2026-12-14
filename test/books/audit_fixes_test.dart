@@ -1,18 +1,22 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:companion/books/models/book.dart';
 import 'package:companion/books/models/reading_session.dart';
 import 'package:companion/books/screens/add_edit_book_screen.dart';
+import 'package:companion/books/screens/backup_screen.dart';
 import 'package:companion/books/screens/book_detail_screen.dart';
 import 'package:companion/books/services/book_lookup.dart';
 import 'package:companion/books/services/library_model.dart';
+import 'package:companion/books/services/library_query.dart';
 import 'package:companion/books/services/storage_service.dart';
 import 'package:companion/books/services/theme_notifier.dart';
+import 'package:companion/books/widgets/library_filters.dart';
 import 'package:companion/books/widgets/read_format_fields.dart';
 import 'package:companion/core/app_frame.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -103,6 +107,61 @@ void main() {
       expect(storage.saved.map((b) => b.id), ['r', 'b']);
     });
 
+    test('Finishing dates the last pages at the chosen end date', () async {
+      final book = Book(id: 'f', title: 'F', totalPages: 100);
+      await model.addBook(book);
+      await model.startReading(book, startDate: DateTime(2025, 1, 1));
+      await model.updatePage(book, 40, date: DateTime(2025, 3, 1));
+      await model.finishReading(book, endDate: DateTime(2025, 6, 1));
+      final read = model.byId('f')!.sessions.single;
+      expect(read.endDate, DateTime(2025, 6, 1));
+      expect(read.progress.last.page, 100);
+      expect(read.progress.last.fromPage, 40);
+      expect(read.progress.last.date, DateTime(2025, 6, 1));
+    });
+
+    test('A failed daily snapshot does not block the save', () async {
+      await model.addBook(Book(id: 'a', title: 'A'));
+      storage.failSnapshot = true;
+      expect(await model.addBook(Book(id: 'b', title: 'B')), isTrue);
+      expect(model.saveError, isNull);
+      expect(storage.saved.map((b) => b.id), ['a', 'b']);
+    });
+
+    test(
+      'Undoing a move to To Read keeps later edits to finished reads',
+      () async {
+        final book = Book(
+          id: 'b',
+          title: 'B',
+          totalPages: 100,
+          sessions: [
+            ReadingSession(
+              id: 'done',
+              startDate: DateTime(2024, 1, 1),
+              endDate: DateTime(2024, 2, 1),
+              currentPage: 100,
+              totalLength: 100,
+              rating: 2,
+            ),
+          ],
+        );
+        await model.addBook(book);
+        await model.startReading(book);
+        await model.updatePage(book, 30);
+        final previous = model.currentReadsRemovedBy(['b'], BookStatus.toRead);
+        await model.bulk(['b'], status: BookStatus.toRead);
+        final moved = model.byId('b')!;
+        await model.editSession(moved, moved.sessions.single, rating: 5);
+        expect(await model.putBack(previous), isTrue);
+        final restored = model.byId('b')!;
+        expect(restored.status, BookStatus.reading);
+        expect(restored.openSession!.currentPage, 30);
+        expect(restored.sessions.firstWhere((s) => s.id == 'done').rating, 5);
+        expect(restored.sessions, hasLength(2));
+      },
+    );
+
     test(
       'A failed restore reaches the caller and does not block later saves',
       () async {
@@ -115,6 +174,119 @@ void main() {
         expect(model.books.single.id, 'a');
       },
     );
+  });
+
+  test('Changes made while the library loads wait for it', () async {
+    final storage = MemoryStorage()
+      ..saved = [Book(id: 'a', title: 'A')]
+      ..loadGate = Completer<void>();
+    final model = LibraryModel(storage: storage);
+    addTearDown(model.dispose);
+    final loading = model.load();
+    final merge = model.importData(
+      ImportData([Book(id: 'b', title: 'B')]),
+      ImportMode.merge,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(model.loading, isTrue);
+    storage.loadGate!.complete();
+    await loading;
+    expect(await merge, isTrue);
+    expect(storage.saved.map((b) => b.id), ['a', 'b']);
+  });
+
+  testWidgets('Backups cannot import or export while the library loads', (
+    tester,
+  ) async {
+    final storage = MemoryStorage()
+      ..saved = [Book(id: 'a', title: 'A')]
+      ..loadGate = Completer<void>();
+    final library = LibraryModel(storage: storage);
+    unawaited(library.load());
+    await tester.pumpWidget(
+      CompanionFrame(
+        library: library,
+        settings: TestSettings(),
+        home: const BackupScreen(),
+      ),
+    );
+    await tester.pump();
+    ButtonStyleButton button(String label) => tester.widget<ButtonStyleButton>(
+      find.ancestor(
+        of: find.text(label),
+        matching: find.bySubtype<ButtonStyleButton>(),
+      ),
+    );
+    expect(button('Export complete backup').onPressed, isNull);
+    expect(button('Import / restore file').onPressed, isNull);
+    expect(button('JSON').onPressed, isNull);
+    storage.loadGate!.complete();
+    await tester.pumpAndSettle();
+    expect(button('Export complete backup').onPressed, isNotNull);
+    expect(button('Import / restore file').onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('A native lock check that fails does not lose saved settings', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          LibraryModel.platform,
+          (_) async => throw PlatformException(code: 'broken'),
+        );
+    final storage = MemoryStorage()
+      ..settings = {'goalTarget': 30, 'goalUnit': 'pages', 'appLock': true};
+    final prefs = ThemeNotifier(storage: storage);
+    addTearDown(prefs.dispose);
+    await prefs.load();
+    expect(prefs.error, isNull);
+    expect(prefs.goalTarget, 30);
+    expect(prefs.appLock, isTrue);
+    expect(await prefs.update({'dynamicColor': true}), isTrue);
+    expect(storage.settings['goalTarget'], 30);
+    expect(storage.settings['goalUnit'], 'pages');
+  });
+
+  test('Hours too large to count in minutes are rejected', () {
+    expect(parseReadLength(BookFormat.audiobook, '99999:59'), 99999 * 60 + 59);
+    expect(parseReadLength(BookFormat.audiobook, '100000:00'), isNull);
+    expect(
+      parseReadLength(BookFormat.audiobook, '999999999999999999:00'),
+      isNull,
+    );
+  });
+
+  testWidgets('An active filter with no books left stays listed', (
+    tester,
+  ) async {
+    final library = LibraryModel(storage: MemoryStorage());
+    await library.load();
+    final query = LibraryQuery()
+      ..tag = 'gone'
+      ..series = 'Lost'
+      ..finishedYear = 1999;
+    await tester.pumpWidget(
+      CompanionFrame(
+        library: library,
+        settings: TestSettings(),
+        home: Scaffold(
+          body: LibraryFilters(
+            query: query,
+            books: [
+              Book(id: 'a', title: 'A', tags: const ['kept']),
+            ],
+            shelf: BookStatus.toRead,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('gone'), findsOneWidget);
+    await reveal(tester, find.text('1999'));
+    expect(find.text('1999'), findsOneWidget);
+    await reveal(tester, find.text('Lost'));
+    expect(find.text('Lost'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('Legacy reads keep their own length and only gain a format', () {
@@ -349,6 +521,84 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Moving the current read to Read logs the pages left', (
+    tester,
+  ) async {
+    final library = LibraryModel(
+      storage: MemoryStorage()..saved = [_reading()],
+    );
+    await library.load();
+    await tester.pumpWidget(
+      CompanionFrame(
+        library: library,
+        settings: TestSettings(),
+        home: AddEditBookScreen(book: library.books.single),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final shelf = find.byType(DropdownButtonFormField<BookStatus>);
+    await reveal(tester, shelf);
+    await tester.tap(shelf);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read').last);
+    await tester.pumpAndSettle();
+    await _save(tester);
+    await waitFor(tester, () => library.books.single.openSession == null);
+    final read = library.books.single.sessions.single;
+    expect(read.currentPage, 100);
+    expect(read.progress.single.page, 100);
+    expect(read.progress.single.fromPage, 40);
+    expect(read.progress.single.date, read.endDate);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('A total shorter than logged progress is refused in the form', (
+    tester,
+  ) async {
+    final book = _reading();
+    final open = book.sessions.single.copyWith(
+      progress: [
+        ProgressEntry(date: DateTime(2026, 1, 2), page: 80, fromPage: 0),
+        ProgressEntry(date: DateTime(2026, 1, 3), page: 40, fromPage: 80),
+      ],
+    );
+    final library = LibraryModel(
+      storage: MemoryStorage()
+        ..saved = [
+          book.copyWith(sessions: [open]),
+        ],
+    );
+    await library.load();
+    await tester.pumpWidget(
+      CompanionFrame(
+        library: library,
+        settings: TestSettings(),
+        home: AddEditBookScreen(book: library.books.single),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('field-Total pages')),
+      '50',
+    );
+    await _save(tester);
+    expect(find.textContaining('logged progress up to 80.'), findsOneWidget);
+    expect(library.books.single.openSession!.totalLength, 100);
+    expect(library.saveError, isNull);
+    expect(open.shortestLength, 80);
+    expect(
+      ReadingSession(
+        id: 'x',
+        startDate: DateTime(2026),
+        endDate: DateTime(2026, 2),
+        currentPage: 300,
+        totalLength: 300,
+      ).shortestLength,
+      0,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('A page number too long to read says so', (tester) async {
     final library = LibraryModel(

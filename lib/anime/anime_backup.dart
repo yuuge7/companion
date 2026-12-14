@@ -242,6 +242,7 @@ class AnimeBackup {
     // Saved libraries refuse repeated ids, so a repeated title is refused
     // here, as for the other formats, rather than saved and then unreadable.
     final malIds = <int>{};
+    final now = DateTime.now().millisecondsSinceEpoch;
     return rows.map((row) {
       String field(String name) => row.getElement(name)?.innerText.trim() ?? '';
       int? integer(String name) {
@@ -282,6 +283,27 @@ class AnimeBackup {
           'This MyAnimeList export lists anime $malId more than once. Remove the extra copy and import again.',
         );
       }
+      final total = integer('series_episodes');
+      final watched = integer('my_watched_episodes') ?? 0;
+      // MAL's export has no edit or export time, so a row is only as new as
+      // its own dates (or my_last_updated, which some exporters add). Then
+      // importing an old export again never undoes newer local changes.
+      int? at(String date) {
+        final parts = date.split('-').map(int.tryParse).toList();
+        if (date.isEmpty || parts.contains(null)) return null;
+        return DateTime(
+          parts[0]!,
+          parts.length > 1 ? parts[1]! : 1,
+          parts.length > 2 ? parts[2]! : 1,
+        ).millisecondsSinceEpoch;
+      }
+
+      final edited = (int.tryParse(field('my_last_updated')) ?? 0) * 1000;
+      final dated = [
+        at(date('my_start_date')),
+        at(date('my_finish_date')),
+      ].whereType<int>().fold(0, (a, b) => a > b ? a : b);
+      final stamp = edited > 0 ? edited : dated;
       return AnimeEntry.fromJson(
         AnimeEntry(
           id: malId == null ? null : 'mal-$malId',
@@ -289,10 +311,14 @@ class AnimeBackup {
           title: field('series_title'),
           animeFormat: format,
           status: status,
+          // Never past the series length, as for manga.
           currentEpisode: format == AnimeFormat.movie
               ? 0
-              : integer('my_watched_episodes') ?? 0,
-          totalEpisodes: integer('series_episodes'),
+              : total != null && watched > total
+              ? total
+              : watched,
+          totalEpisodes: total,
+          updatedAt: stamp > now ? now : stamp,
           rating: ((integer('my_score') ?? 0) / 2).clamp(0, 5).toDouble(),
           note: field('my_comments'),
           tags: field('my_tags')
@@ -316,7 +342,7 @@ class AnimeBackup {
       return '"${value.replaceAll('"', '""')}"';
     }
 
-    return [
+    final rows = [
       [
         'title',
         'animeFormat',
@@ -352,6 +378,8 @@ class AnimeBackup {
         ],
       ),
     ].map((row) => row.map(cell).join(',')).join('\r\n');
+    // A byte-order mark so Excel reads non-Latin titles correctly.
+    return '\uFEFF$rows';
   }
 }
 

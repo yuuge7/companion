@@ -182,7 +182,11 @@ void main() {
       await tester.tap(find.text('Unlock library'));
       await tester.pumpAndSettle();
       expect(find.text('Unsaved draft'), findsOneWidget);
+      // Back reaches the editor again, which asks before dropping the draft.
       await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
       await tester.pumpAndSettle();
       expect(find.text('Unsaved draft'), findsNothing);
       await tester.pumpWidget(const SizedBox());

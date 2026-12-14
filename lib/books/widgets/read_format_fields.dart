@@ -19,8 +19,13 @@ int? parseReadLength(BookFormat format, String text) {
   if (format != BookFormat.audiobook) return int.tryParse(text);
   final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(text);
   final hours = match == null ? null : int.tryParse(match[1]!);
-  return hours == null ? null : hours * 60 + int.parse(match![2]!);
+  // Capped well below where minutes would overflow.
+  return hours == null || hours > maxAudioHours
+      ? null
+      : hours * 60 + int.parse(match![2]!);
 }
+
+const maxAudioHours = 99999;
 
 class ReadFormatFields extends StatefulWidget {
   const ReadFormatFields({
@@ -157,7 +162,7 @@ Future<ReadEdition?> showReadFormatDialog(
           hasProgress:
               session != null &&
               (session.currentPage > 0 || session.progress.isNotEmpty),
-          minLength: session?.currentPage ?? 0,
+          minLength: session?.shortestLength ?? 0,
           onChanged: (v) => edition = v,
         ),
       ),

@@ -26,6 +26,46 @@ PreferredSizeWidget libraryEditorBar(
   );
 }
 
+/// Asks before Back throws away typed changes. Saving closes the editor with
+/// [Navigator.pop], which this never blocks.
+class UnsavedChangesGuard extends StatelessWidget {
+  const UnsavedChangesGuard({
+    super.key,
+    required this.dirty,
+    required this.child,
+  });
+  final bool dirty;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope<Object?>(
+    canPop: !dirty,
+    onPopInvokedWithResult: (didPop, _) async {
+      if (didPop) return;
+      final navigator = Navigator.of(context);
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Discard changes?'),
+          content: const Text('Your changes to this title are not saved.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep editing'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Discard'),
+            ),
+          ],
+        ),
+      );
+      if (discard == true && context.mounted) navigator.pop();
+    },
+    child: child,
+  );
+}
+
 /// Checks every field, then scrolls to the first problem. All fields must be
 /// built, so use a Column in a scroll view rather than a ListView.
 bool validateLibraryForm(GlobalKey<FormState> form) {

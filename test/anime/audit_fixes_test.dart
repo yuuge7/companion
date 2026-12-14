@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:companion/anime/anime_backup.dart';
 import 'package:companion/anime/anime_entry.dart';
 import 'package:companion/anime/anime_library.dart';
+import 'package:companion/anime/anime_screen.dart';
 import 'package:companion/anime/library_controller.dart';
 import 'package:companion/core/import_text.dart';
 import 'package:flutter/material.dart';
@@ -213,6 +214,235 @@ void main() {
         'Could not restore the pre-import library. Free some space and try again.',
       ),
       findsOneWidget,
+    );
+  });
+
+  group('the anime editor refuses what the model would', () {
+    Future<void> save(
+      WidgetTester tester,
+      Map<String, String> fields, {
+      AnimeEntry? initial,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimeEditor(key: UniqueKey(), initial: initial),
+        ),
+      );
+      for (final MapEntry(:key, :value) in fields.entries) {
+        final field = find.widgetWithText(TextFormField, key);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a length out of range names the range, not a key', (
+      tester,
+    ) async {
+      await save(tester, {
+        'Anime title': 'Long',
+        'Total episodes (blank if unknown)': '12699999',
+      });
+      expect(
+        find.text('Use a whole number from 1 to 100,000.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('totalEpisodes'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('years and rewatches use their own ranges', (tester) async {
+      await save(tester, {
+        'Anime title': 'Old',
+        'Release year': '0',
+        'Rewatches': '10001',
+      });
+      expect(find.text('Use a whole number from 1 to 9,999.'), findsOneWidget);
+      expect(find.text('Use a whole number from 0 to 10,000.'), findsOneWidget);
+    });
+
+    testWidgets('dates are checked in the form', (tester) async {
+      await save(tester, {
+        'Anime title': 'Dated',
+        'Started (YYYY, YYYY-MM or YYYY-MM-DD)': 'June',
+        'Finished (YYYY, YYYY-MM or YYYY-MM-DD)': '2021-02-30',
+      });
+      expect(
+        find.text('Enter a real date as YYYY, YYYY-MM or YYYY-MM-DD.'),
+        findsNWidgets(2),
+      );
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('progress cannot pass the length', (tester) async {
+      await save(tester, {
+        'Anime title': 'Short',
+        'Episodes watched': '13',
+        'Total episodes (blank if unknown)': '12',
+      });
+      expect(
+        find.text('Episodes watched cannot exceed total episodes.'),
+        findsOneWidget,
+      );
+      await save(tester, {
+        'Movie runtime (minutes)': '90',
+        'Minutes watched': '120',
+      }, initial: AnimeEntry(title: 'Film', animeFormat: AnimeFormat.movie));
+      expect(
+        find.text('Minutes watched cannot exceed the runtime.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('MyAnimeList imports', () {
+    String mal(String fields) =>
+        '<myanimelist><anime><series_animedb_id>7</series_animedb_id>'
+        '<series_title>Seven</series_title>$fields</anime></myanimelist>';
+
+    test('match a merged title by its MyAnimeList id', () {
+      final mine = AnimeEntry(
+        id: 'local',
+        title: 'Seven (TV)',
+        year: 2020,
+        malId: 7,
+      );
+      final row = AnimeBackup.parse(bytes(mal(''))).single;
+      expect(AnimeImportIndex([mine]).match(row)?.id, 'local');
+    });
+
+    test('match an unambiguous title with a year they do not export', () {
+      final row = AnimeBackup.parse(bytes(mal('<series_type>TV</series_type>')))
+          .single;
+      final mine = AnimeEntry(id: 'local', title: 'seven', year: 2020);
+      expect(AnimeImportIndex([mine]).match(row)?.id, 'local');
+      // Not another format, another MAL anime or one of two.
+      for (final other in [
+        [AnimeEntry(title: 'Seven', animeFormat: AnimeFormat.movie)],
+        [AnimeEntry(title: 'Seven', year: 2020, malId: 8)],
+        [
+          AnimeEntry(title: 'Seven', year: 2020),
+          AnimeEntry(title: 'Seven', year: 2021),
+        ],
+      ]) {
+        expect(AnimeImportIndex(other).match(row), isNull);
+      }
+    });
+
+    test('are only as new as their own dates', () {
+      expect(AnimeBackup.parse(bytes(mal(''))).single.updatedAt, 0);
+      expect(
+        AnimeBackup.parse(
+          bytes(
+            mal(
+              '<my_start_date>2020-01-05</my_start_date>'
+              '<my_finish_date>2021-05-00</my_finish_date>',
+            ),
+          ),
+        ).single.updatedAt,
+        DateTime(2021, 5).millisecondsSinceEpoch,
+      );
+      expect(
+        AnimeBackup.parse(
+          bytes(mal('<my_last_updated>1600000000</my_last_updated>')),
+        ).single.updatedAt,
+        1600000000000,
+      );
+    });
+
+    test('importing an old export again keeps newer local changes', () async {
+      final directory = await Directory.systemTemp.createTemp('anime-mal-');
+      addTearDown(() => directory.delete(recursive: true));
+      final library = AnimeLibrary(directory);
+      addTearDown(library.dispose);
+      final xml = mal(
+        '<series_episodes>12</series_episodes>'
+        '<my_watched_episodes>3</my_watched_episodes>'
+        '<my_status>Watching</my_status><my_comments>old</my_comments>'
+        '<my_start_date>2020-01-05</my_start_date>',
+      );
+      await library.importEntries(
+        AnimeBackup.parse(bytes(xml)),
+        replace: false,
+      );
+      expect(library.entries.single.status, AnimeStatus.watching);
+      final edited = AnimeEntry.fromJson(
+        library.entries.single.toJson()
+          ..['status'] = 'onHold'
+          ..['note'] = 'mine'
+          ..['updatedAt'] = DateTime.now().millisecondsSinceEpoch,
+      );
+      await library.saveAll([edited]);
+      await library.importEntries(
+        AnimeBackup.parse(bytes(xml)),
+        replace: false,
+      );
+      expect(library.entries.single.status, AnimeStatus.onHold);
+      expect(library.entries.single.note, 'mine');
+    });
+
+    test('a row watched past its length is clamped, not refused', () {
+      final rows = AnimeBackup.parse(
+        bytes(
+          '<myanimelist>'
+          '<anime><series_title>Over</series_title>'
+          '<series_episodes>24</series_episodes>'
+          '<my_watched_episodes>30</my_watched_episodes></anime>'
+          '<anime><series_title>Fine</series_title></anime>'
+          '</myanimelist>',
+        ),
+      );
+      expect(rows.first.currentEpisode, 24);
+      expect(rows.map((e) => e.title), ['Over', 'Fine']);
+    });
+
+    test('a completed movie of unknown runtime reads as completed', () {
+      final movie = AnimeBackup.parse(
+        bytes(
+          mal(
+            '<series_type>Movie</series_type>'
+            '<series_episodes>1</series_episodes>'
+            '<my_status>Completed</my_status>',
+          ),
+        ),
+      ).single;
+      expect(movie.progressLabel, 'Completed');
+      expect(
+        AnimeEntry(
+          title: 'Unstarted',
+          animeFormat: AnimeFormat.movie,
+        ).progressLabel,
+        '0 / ? min',
+      );
+    });
+  });
+
+  test('the CSV export starts with a byte-order mark', () {
+    final csv = AnimeBackup.csv([AnimeEntry(title: 'Frieren')]);
+    expect(csv, startsWith('\uFEFF"title",'));
+  });
+
+  test('finishing a rewatch records when it ended', () {
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final again = AnimeEntry(
+      title: 'Again',
+      totalEpisodes: 2,
+      status: AnimeStatus.completed,
+      currentEpisode: 2,
+      finishedDate: '2020-01-01',
+    ).rewatch();
+    expect(again.finishedDate, '2020-01-01');
+    expect(again.withProgress(2).finishedDate, today);
+    // A first watch keeps a finish date that was entered.
+    expect(
+      AnimeEntry(
+        title: 'Once',
+        totalEpisodes: 2,
+        status: AnimeStatus.watching,
+        finishedDate: '2020-01-01',
+      ).withProgress(2).finishedDate,
+      '2020-01-01',
     );
   });
 }

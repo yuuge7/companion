@@ -31,6 +31,11 @@ class AddEditBookScreen extends StatefulWidget {
 }
 
 class _AddEditBookScreenState extends State<AddEditBookScreen> {
+  bool _dirty = false;
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
   final _form = GlobalKey<FormState>();
   late final _lookup = widget.lookup ?? BookLookup();
   final _fields = <String, TextEditingController>{};
@@ -90,11 +95,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
   }
 
   String value(String name) => _fields[name]!.text.trim();
-  int? minutes(String text) {
-    final match = RegExp(r'^(\d+):([0-5]\d)$').firstMatch(text);
-    final hours = match == null ? null : int.tryParse(match[1]!);
-    return hours == null ? null : hours * 60 + int.parse(match![2]!);
-  }
+  int? minutes(String text) => parseReadLength(BookFormat.audiobook, text);
 
   Widget field(
     String name, {
@@ -229,10 +230,12 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
           ? widget.book!.totalMinutes
           : widget.book!.totalPages;
       if (length != before) openLength = length;
-      if (openLength != null && openLength < open.currentPage) {
+      final shortest = open.shortestLength;
+      if (openLength != null && openLength < shortest) {
         setState(
-          () => _error =
-              'Your current read is at ${widget.book!.progressLabel(open.currentPage)}. Enter a total of at least that.',
+          () => _error = shortest == open.currentPage
+              ? 'Your current read is at ${widget.book!.progressLabel(open.currentPage)}. Enter a total of at least that.'
+              : 'Your current read has logged progress up to ${widget.book!.progressLabel(shortest)}. Enter a total of at least that.',
         );
         return;
       }
@@ -323,6 +326,10 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
     if (_status == BookStatus.read) {
       final target =
           sessions.where((s) => s.isOpen).firstOrNull ?? sessions.lastOrNull;
+      final page = target != null
+          ? target.totalLength ?? target.currentPage
+          : (_format == BookFormat.audiobook ? b.totalMinutes : b.totalPages) ??
+                0;
       final closed =
           (target ??
                   ReadingSession(
@@ -338,12 +345,22 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                 endDate: _end,
                 rating: _rating,
                 precision: _precision,
-                currentPage: target != null
-                    ? target.totalLength ?? target.currentPage
-                    : (_format == BookFormat.audiobook
-                              ? b.totalMinutes
-                              : b.totalPages) ??
-                          0,
+                currentPage: page,
+                // As when finishing from the book page: the pages left count
+                // on the day it was finished.
+                progress:
+                    target != null &&
+                        target.isOpen &&
+                        page != target.currentPage
+                    ? [
+                        ...target.progress,
+                        ProgressEntry(
+                          date: _end,
+                          page: page,
+                          fromPage: target.currentPage,
+                        ),
+                      ]
+                    : null,
               );
       if (target == null) {
         sessions.add(closed);
@@ -391,187 +408,198 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: libraryEditorBar(
-      context,
-      widget.book == null ? 'Add book' : 'Edit book',
-      _saving ? null : _save,
-    ),
-    body: Form(
-      key: _form,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _saving ? null : _findBook,
-              icon: const Icon(Icons.manage_search),
-              label: const Text('Find by title or scan ISBN'),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 80,
-                  height: 116,
-                  color: context.c.plate,
-                  child: _cover != null && File(_cover!).existsSync()
-                      ? Image.file(File(_cover!), fit: BoxFit.cover)
-                      : const Icon(Icons.book_outlined),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Cover stays in app storage. Location metadata is removed.',
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: () => _pickCover(ImageSource.gallery),
-                            child: const Text('Gallery'),
-                          ),
-                          TextButton(
-                            onPressed: () => _pickCover(ImageSource.camera),
-                            child: const Text('Camera'),
-                          ),
-                          if (_cover != null)
+  Widget build(BuildContext context) => UnsavedChangesGuard(
+    dirty: _dirty,
+    child: Scaffold(
+      appBar: libraryEditorBar(
+        context,
+        widget.book == null ? 'Add book' : 'Edit book',
+        _saving ? null : _save,
+      ),
+      body: Form(
+        key: _form,
+        onChanged: _markDirty,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _saving ? null : _findBook,
+                icon: const Icon(Icons.manage_search),
+                label: const Text('Find by title or scan ISBN'),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 80,
+                    height: 116,
+                    color: context.c.plate,
+                    child: _cover != null && File(_cover!).existsSync()
+                        ? Image.file(File(_cover!), fit: BoxFit.cover)
+                        : const Icon(Icons.book_outlined),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Cover stays in app storage. Location metadata is removed.',
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
                             TextButton(
-                              onPressed: () => setState(() => _cover = null),
-                              child: const Text('Remove'),
+                              onPressed: () => _pickCover(ImageSource.gallery),
+                              child: const Text('Gallery'),
                             ),
-                        ],
-                      ),
-                    ],
+                            TextButton(
+                              onPressed: () => _pickCover(ImageSource.camera),
+                              child: const Text('Camera'),
+                            ),
+                            if (_cover != null)
+                              TextButton(
+                                onPressed: () => setState(() => _cover = null),
+                                child: const Text('Remove'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            field('Title', required: true),
-            field('Author'),
-            CollectionFields(
-              value: _collection,
-              onChanged: (v) => setState(() => _collection = v),
-            ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<BookFormat>(
-              isExpanded: true,
-              initialValue: _format,
-              decoration: InputDecoration(
-                labelText: widget.book == null
-                    ? 'Format for first read'
-                    : 'Default format for new reads',
-                helperText: widget.book == null
-                    ? null
-                    : 'Change each read’s format in reading history.',
+                ],
               ),
-              items: BookFormat.values
-                  .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))
-                  .toList(),
-              onChanged: (f) => setState(() => _format = f!),
-            ),
-            const SizedBox(height: 14),
-            if (_format == BookFormat.audiobook)
-              field('Audio duration (h:mm)')
-            else
-              field('Total pages', number: true),
-            DropdownButtonFormField<BookStatus>(
-              isExpanded: true,
-              initialValue: _status,
-              decoration: const InputDecoration(labelText: 'Shelf'),
-              items: BookStatus.values
-                  .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
-                  .toList(),
-              onChanged: (s) => setState(() => _status = s!),
-            ),
-            const SizedBox(height: 14),
-            if (_status == BookStatus.dropped)
-              field('Why I dropped it', lines: 3),
-            if (_status == BookStatus.reading ||
-                _status == BookStatus.read) ...[
-              const SectionHeading('dates'),
-              const SizedBox(height: 12),
-              SegmentedChoice<DatePrecision>(
-                values: DatePrecision.values,
-                value: _precision,
-                labelOf: (p) => p.label,
-                onChanged: (p) => setState(() {
-                  _precision = p;
-                  if (p == DatePrecision.approximate) {
-                    _start = snapToMonthStart(_start);
-                    _end = snapToMonthEnd(_end);
-                  }
-                }),
+              const SizedBox(height: 24),
+              field('Title', required: true),
+              field('Author'),
+              CollectionFields(
+                value: _collection,
+                onChanged: (v) => setState(() => _collection = v),
               ),
-              if (_precision != DatePrecision.unknown) ...[
-                ListTile(
-                  title: const Text('Started'),
-                  subtitle: Text(dateAtPrecision(_start, _precision)),
-                  onTap: () => _pickDate(false),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<BookFormat>(
+                isExpanded: true,
+                initialValue: _format,
+                decoration: InputDecoration(
+                  labelText: widget.book == null
+                      ? 'Format for first read'
+                      : 'Default format for new reads',
+                  helperText: widget.book == null
+                      ? null
+                      : 'Change each read’s format in reading history.',
                 ),
-                if (_status == BookStatus.read)
+                items: BookFormat.values
+                    .map(
+                      (f) => DropdownMenuItem(value: f, child: Text(f.label)),
+                    )
+                    .toList(),
+                onChanged: (f) => setState(() => _format = f!),
+              ),
+              const SizedBox(height: 14),
+              if (_format == BookFormat.audiobook)
+                field('Audio duration (h:mm)')
+              else
+                field('Total pages', number: true),
+              DropdownButtonFormField<BookStatus>(
+                isExpanded: true,
+                initialValue: _status,
+                decoration: const InputDecoration(labelText: 'Shelf'),
+                items: BookStatus.values
+                    .map(
+                      (s) => DropdownMenuItem(value: s, child: Text(s.label)),
+                    )
+                    .toList(),
+                onChanged: (s) => setState(() => _status = s!),
+              ),
+              const SizedBox(height: 14),
+              if (_status == BookStatus.dropped)
+                field('Why I dropped it', lines: 3),
+              if (_status == BookStatus.reading ||
+                  _status == BookStatus.read) ...[
+                const SectionHeading('dates'),
+                const SizedBox(height: 12),
+                SegmentedChoice<DatePrecision>(
+                  values: DatePrecision.values,
+                  value: _precision,
+                  labelOf: (p) => p.label,
+                  onChanged: (p) => setState(() {
+                    _precision = p;
+                    if (p == DatePrecision.approximate) {
+                      _start = snapToMonthStart(_start);
+                      _end = snapToMonthEnd(_end);
+                    }
+                  }),
+                ),
+                if (_precision != DatePrecision.unknown) ...[
                   ListTile(
-                    title: const Text('Finished'),
-                    subtitle: Text(dateAtPrecision(_end, _precision)),
-                    onTap: () => _pickDate(true),
+                    title: const Text('Started'),
+                    subtitle: Text(dateAtPrecision(_start, _precision)),
+                    onTap: () => _pickDate(false),
                   ),
-              ] else
-                const Padding(
-                  padding: EdgeInsets.all(12),
+                  if (_status == BookStatus.read)
+                    ListTile(
+                      title: const Text('Finished'),
+                      subtitle: Text(dateAtPrecision(_end, _precision)),
+                      onTap: () => _pickDate(true),
+                    ),
+                ] else
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text(
+                      'This read counts in all-time totals, without invented dates.',
+                    ),
+                  ),
+              ],
+              if (_status == BookStatus.read)
+                StarRating(
+                  value: _rating,
+                  onChanged: (v) => setState(() => _rating = v),
+                ),
+              const SizedBox(height: 20),
+              ExpansionTile(
+                controller: _details,
+                // Keep closed fields in the form so they are still checked.
+                maintainState: true,
+                title: const Text('Book details (optional)'),
+                tilePadding: EdgeInsets.zero,
+                children: [
+                  field('Subtitle'),
+                  field('ISBN'),
+                  field('Publisher'),
+                  field('Publication year', number: true),
+                  field('Language'),
+                  field('Series'),
+                  field('Series number'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              field('Tags / genres'),
+              field('Personal notes', lines: 4),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
                   child: Text(
-                    'This read counts in all-time totals, without invented dates.',
+                    _error!,
+                    style: TextStyle(color: context.c.danger),
                   ),
                 ),
+              FilledButton(
+                key: const ValueKey('save-book'),
+                onPressed: _saving ? null : _save,
+                child: Text(
+                  _saving
+                      ? 'Saving…'
+                      : widget.book == null
+                      ? 'Add to library'
+                      : 'Save changes',
+                ),
+              ),
+              const SizedBox(height: 32),
             ],
-            if (_status == BookStatus.read)
-              StarRating(
-                value: _rating,
-                onChanged: (v) => setState(() => _rating = v),
-              ),
-            const SizedBox(height: 20),
-            ExpansionTile(
-              controller: _details,
-              // Keep closed fields in the form so they are still checked.
-              maintainState: true,
-              title: const Text('Book details (optional)'),
-              tilePadding: EdgeInsets.zero,
-              children: [
-                field('Subtitle'),
-                field('ISBN'),
-                field('Publisher'),
-                field('Publication year', number: true),
-                field('Language'),
-                field('Series'),
-                field('Series number'),
-              ],
-            ),
-            const SizedBox(height: 14),
-            field('Tags / genres'),
-            field('Personal notes', lines: 4),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Text(_error!, style: TextStyle(color: context.c.danger)),
-              ),
-            FilledButton(
-              key: const ValueKey('save-book'),
-              onPressed: _saving ? null : _save,
-              child: Text(
-                _saving
-                    ? 'Saving…'
-                    : widget.book == null
-                    ? 'Add to library'
-                    : 'Save changes',
-              ),
-            ),
-            const SizedBox(height: 32),
-          ],
+          ),
         ),
       ),
     ),

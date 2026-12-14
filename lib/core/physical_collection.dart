@@ -131,11 +131,21 @@ class PhysicalCollection {
     );
   }
 
+  static final _volumePart = RegExp(r'^(\d{1,6})(?:\s*-\s*(\d{1,6}))?$');
+
   static List<int> parseVolumes(String text) {
     final result = <int>{};
-    for (final part
-        in text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty)) {
-      final match = RegExp(r'^(\d+)(?:\s*-\s*(\d+))?$').firstMatch(part);
+    final parts = text
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    // Runs on every keystroke: a pasted wall of ranges must not stall typing.
+    if (parts.length > 1000) {
+      throw const FormatException('Use at most 1,000 volume ranges.');
+    }
+    for (final part in parts) {
+      final match = _volumePart.firstMatch(part);
       if (match == null) {
         throw const FormatException('Use volumes like 1-4, 7, 9.');
       }

@@ -19,10 +19,16 @@ class ImportPlan {
   ImportPlan(List<ShelfEntry> local, List<ShelfEntry> incoming) : rows = [] {
     final byId = {for (final e in local) e.id: e};
     final byTitle = {for (final e in local) identity(e): e};
+    final claimed = <String>{};
     for (final entry in incoming) {
       final existing = byId[entry.id] ?? byTitle[identity(entry)];
       var change = ImportChange.added;
-      if (existing != null) {
+      if (existing != null && !claimed.add(existing.id)) {
+        // Another incoming row already took this title. Applying both would
+        // let the later one silently overwrite the first, so it waits for
+        // the user to choose.
+        change = ImportChange.conflict;
+      } else if (existing != null) {
         final a = existing.toJson()..remove('id');
         final b = entry.toJson()..remove('id');
         if (jsonEncode(a) == jsonEncode(b)) {

@@ -143,7 +143,7 @@ class FilmLibraryController extends LibraryController {
     if (file == null) return;
     if (await file.length() > ShelfStore.maxImportBytes) {
       throw const LibraryActionError(
-        'That file exceeds the 10 MB backup limit.',
+        'That file exceeds the ${ShelfStore.maxImportLabel} backup limit.',
       );
     }
     final document = await ShelfStore.parseInBackground(
@@ -269,7 +269,8 @@ class FilmLibraryController extends LibraryController {
         .toList();
     double progress(ShelfEntry entry) => !entry.isSeries
         ? (entry.isSeen ? 1 : 0)
-        : entry.episodes == null
+        // No count, or a count of zero, has no fraction to show.
+        : entry.episodes == null || entry.episodes! <= 0
         ? -1
         : entry.watched / entry.episodes!;
     entries.sort((a, b) {
@@ -304,7 +305,9 @@ class FilmLibraryController extends LibraryController {
             progress: entry.isSeries
                 ? '${entry.watched} / ${entry.episodes ?? "?"} episodes'
                 : '${entry.runtime ?? "?"} min · ${entry.plays} ${entry.plays == 1 ? "viewing" : "viewings"}',
-            fraction: entry.isSeries && entry.episodes == null
+            fraction:
+                entry.isSeries &&
+                    (entry.episodes == null || entry.episodes! <= 0)
                 ? null
                 : progress(entry),
             rating: entry.rating.toDouble(),
@@ -422,12 +425,27 @@ class FilmLibraryController extends LibraryController {
                     .where((row) => row.entry.id == entry.id)
                     .last;
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(
                     SnackBar(
                       content: Text('${entry.title} moved to trash.'),
                       action: SnackBarAction(
                         label: 'Undo',
-                        onPressed: () => state.restoreTrash(removed),
+                        onPressed: () async {
+                          try {
+                            await state.restoreTrash(removed);
+                          } catch (error) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  error is StateError
+                                      ? error.message
+                                      : 'Could not restore ${entry.title}. Try again from Trash.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
                       ),
                     ),
                   );

@@ -263,4 +263,107 @@ void main() {
     expect(errors, isEmpty);
     expect(state.sortMode, SortMode.title);
   });
+
+  group('MyAnimeList rows are only as new as their own dates', () {
+    test('without a date or edit time, a row is older than any edit', () {
+      final e = parseMalXml(
+        malXml(
+          '<my_status>Reading</my_status><my_read_chapters>3</my_read_chapters>',
+        ),
+      )!.single;
+      expect(e.lastUpdated, 0);
+      final started = parseMalXml(
+        malXml('<my_start_date>2020-02-29</my_start_date>'),
+      )!.single;
+      expect(started.lastUpdated, DateTime(2020, 2, 29).millisecondsSinceEpoch);
+      final edited = parseMalXml(
+        malXml('<my_last_updated>1600000000</my_last_updated>'),
+      )!.single;
+      expect(edited.lastUpdated, 1600000000000);
+    });
+
+    test('importing an old export again keeps newer local changes', () async {
+      SharedPreferences.setMockInitialValues({});
+      final state = AppState(await MangaStore.open());
+      final first = parseMalXml(
+        malXml(
+          '<my_status>Reading</my_status><my_read_chapters>3</my_read_chapters>'
+          '<my_start_date>2020-01-01</my_start_date>',
+        ),
+      )!;
+      // A first import still adds the title.
+      await state.applyMerge(
+        state.planMerge(first, source: BackupSource.myAnimeList),
+      );
+      final mine = state.entries.single;
+      await state.update(
+        mine.copyWith(status: ShelfStatus.read, lastUpdated: 1 << 50),
+      );
+      final again = state.planMerge(
+        parseMalXml(
+          malXml(
+            '<my_status>Reading</my_status><my_read_chapters>3</my_read_chapters>'
+            '<my_start_date>2020-01-01</my_start_date>',
+          ),
+        )!,
+        source: BackupSource.myAnimeList,
+      );
+      expect(again.changesAnything, isFalse);
+    });
+  });
+
+  test('titles that differ only in punctuation are both merged', () async {
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState(await MangaStore.open());
+    final plan = state.planMerge([
+      entry('Re:Zero').copyWith(id: 'a'),
+      entry('Re Zero').copyWith(id: 'b'),
+      entry('re zero ').copyWith(id: 'c', lastUpdated: 5),
+    ]);
+    expect(plan.added.map((e) => e.title), ['Re:Zero', 're zero ']);
+    await state.applyMerge(plan);
+    expect(state.entries, hasLength(2));
+  });
+
+  group('a merge planned before the shelf changed', () {
+    test('keeps an edit made while the preview was open', () async {
+      SharedPreferences.setMockInitialValues({});
+      final state = AppState(await MangaStore.open());
+      await state.replaceAll([entry('Berserk', chapter: 1)]);
+      final plan = state.planMerge([
+        entry('Berserk', chapter: 5).copyWith(lastUpdated: 10),
+      ]);
+      expect(plan.updated, hasLength(1));
+      await state.update(
+        state.byId('id-Berserk')!.copyWith(currentChapter: 9, lastUpdated: 20),
+      );
+      final applied = await state.applyMerge(plan);
+      expect(applied.updated, isEmpty);
+      expect(state.byId('id-Berserk')!.currentChapter, 9);
+    });
+
+    test('keeps what a reload brought in', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final state = AppState(MangaStore(prefs));
+      await state.replaceAll([entry('Berserk', chapter: 1)]);
+      final plan = state.planMerge([
+        entry('Berserk', chapter: 5).copyWith(lastUpdated: 10),
+        entry('Monster').copyWith(lastUpdated: 10),
+      ]);
+      // The home screen widget saves a newer copy.
+      await prefs.setString(
+        'manga-entries-v1',
+        MangaStore.toExportJson([
+          entry('Berserk', chapter: 7).copyWith(lastUpdated: 30),
+        ]),
+      );
+      await state.reloadFromDisk();
+      expect(state.byId('id-Berserk')!.currentChapter, 7);
+      final applied = await state.applyMerge(plan);
+      expect(state.byId('id-Berserk')!.currentChapter, 7);
+      expect(applied.added.single.title, 'Monster');
+      expect(state.entries, hasLength(2));
+    });
+  });
 }

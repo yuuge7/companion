@@ -46,13 +46,13 @@ class AppState extends ChangeNotifier {
             (row['title'] as String).trim().isEmpty) {
           throw const FormatException('Invalid or duplicate film entry.');
         }
-        ShelfEntry.fromJson(Map<String, dynamic>.from(row));
+        ShelfStore.parseRow(Map<String, dynamic>.from(row));
       }
     }
 
     validateRows(state['entries'] as List);
     for (final row in state['trash'] as List) {
-      ShelfEntry.fromJson(Map<String, dynamic>.from(row['entry'] as Map));
+      ShelfStore.parseRow(Map<String, dynamic>.from(row['entry'] as Map));
       if (row['deletedAt'] is! int) {
         throw const FormatException('Invalid trash date.');
       }
@@ -282,7 +282,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setStatus(ShelfEntry entry, String status) async {
-    if (status == 'seen') return markSeen(entry);
+    // As in the edit sheet: a series with every episode watched is seen, so
+    // queueing it again would strand it with nothing left to advance.
+    if (status == 'seen' || (status == 'watchlist' && entry.isFinished)) {
+      return markSeen(entry);
+    }
     entry.status = status;
     entry.lastUpdated = DateTime.now().millisecondsSinceEpoch;
     await _persist();
@@ -307,6 +311,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> applyImport(ImportPlan plan, {required bool replace}) async {
+    // A merge that changes nothing must not cost the snapshot of the shelf
+    // as it was before the last real import.
+    if (!replace && !plan.rows.any((r) => r.useIncoming)) return;
     // Commit the snapshot BEFORE changing the shelf, including merge imports.
     _store.snapshot = entries.map((e) => e.copy()).toList();
     _store.snapshotAt = DateTime.now().millisecondsSinceEpoch;
@@ -372,8 +379,8 @@ class AppState extends ChangeNotifier {
     } else {
       for (final e in targets) {
         if (status != null) {
-          e.status = status;
-          if (status == 'seen') {
+          e.status = status == 'watchlist' && e.isFinished ? 'seen' : status;
+          if (e.status == 'seen') {
             if (e.viewings.isEmpty) e.addViewing(Viewing.now());
             if (e.isSeries && e.episodes != null) e.watched = e.episodes!;
           }

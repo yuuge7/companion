@@ -47,6 +47,9 @@ class ThemeNotifier extends ChangeNotifier {
         if (nativeLock != null) appLock = nativeLock;
       } on MissingPluginException {
         /* Tests / other hosts. */
+      } catch (e) {
+        // Android's answer is optional; the saved file is still read.
+        await storage.logError('settings_native', e);
       }
       final p = await storage.loadSettings();
       // Each value is read on its own, so one unknown value falls back to its
@@ -134,6 +137,9 @@ class ThemeNotifier extends ChangeNotifier {
           .invokeMethod<void>('widgetPrivacy', appLock);
     } on MissingPluginException {
       /* Tests / other hosts. */
+    } on PlatformException catch (e) {
+      // The settings themselves were read; do not mark them unreadable.
+      await storage.logError('privacy', e);
     }
   }
 

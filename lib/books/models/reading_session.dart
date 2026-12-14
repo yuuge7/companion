@@ -82,6 +82,14 @@ class ReadingSession {
   final DateTime updatedAt;
   final List<ProgressEntry> progress;
   bool get isOpen => endDate == null;
+
+  /// The shortest length this read can be given: no logged progress may pass
+  /// its end, nor may an open read's current page. A finished read's current
+  /// page follows its length.
+  int get shortestLength => progress.fold(
+    isOpen ? currentPage : 0,
+    (high, p) => p.page > high ? p.page : high,
+  );
   int? get daysTaken => endDate == null || precision != DatePrecision.exact
       ? null
       : DateTime.utc(endDate!.year, endDate!.month, endDate!.day)

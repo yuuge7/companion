@@ -71,6 +71,11 @@ class _EditSheet extends StatefulWidget {
 }
 
 class _EditSheetState extends State<_EditSheet> {
+  bool _dirty = false;
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
   late final TextEditingController _title;
   late final TextEditingController _coverUrl;
   late final TextEditingController _readUrl;
@@ -426,189 +431,199 @@ class _EditSheetState extends State<_EditSheet> {
     final maxHeight =
         MediaQuery.sizeOf(context).height * (widget.fullPage ? 1 : .9);
     final dup = _duplicate;
-    return Padding(
-      padding: EdgeInsets.only(bottom: insets.bottom),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: SheetScaffold(
-          title: isEdit ? 'Edit title' : 'Add a title',
-          showHeader: !widget.fullPage,
-          child: Form(
-            key: _form,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: _lookup,
-                      icon: const Icon(Icons.search),
-                      label: const Text('Find a manga'),
+    return UnsavedChangesGuard(
+      dirty: _dirty,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: insets.bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SheetScaffold(
+            title: isEdit ? 'Edit title' : 'Add a title',
+            showHeader: !widget.fullPage,
+            child: Form(
+              key: _form,
+              onChanged: _markDirty,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _lookup,
+                        icon: const Icon(Icons.search),
+                        label: const Text('Find a manga'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  _field(
-                    label: 'Title',
-                    controller: _title,
-                    hint: 'Berserk',
-                    autofocus: !isEdit,
-                    capitalization: TextCapitalization.words,
-                    errorText: _error,
-                    onChanged: (_) => setState(() => _error = null),
-                  ),
-                  if (dup != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              size: 16,
-                              color: t.danger,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '"${dup.title}" is already on your '
-                                '${dup.status.label.toLowerCase()} shelf, at '
-                                '${dup.countsVolumes ? 'volume' : 'chapter'} '
-                                '${dup.position}.',
-                                style: Type.bodySm.copyWith(color: t.danger),
+                    const SizedBox(height: 16),
+                    _field(
+                      label: 'Title',
+                      controller: _title,
+                      hint: 'Berserk',
+                      autofocus: !isEdit,
+                      capitalization: TextCapitalization.words,
+                      errorText: _error,
+                      onChanged: (_) => setState(() => _error = null),
+                    ),
+                    if (dup != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 16,
+                                color: t.danger,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '"${dup.title}" is already on your '
+                                  '${dup.status.label.toLowerCase()} shelf, at '
+                                  '${dup.countsVolumes ? 'volume' : 'chapter'} '
+                                  '${dup.position}.',
+                                  style: Type.bodySm.copyWith(color: t.danger),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                      ),
+                    const SizedBox(height: 18),
+                    _field(
+                      label: 'Where you read it',
+                      controller: _readUrl,
+                      hint: 'https://…',
+                      keyboardType: TextInputType.url,
+                    ),
+                    const SizedBox(height: 18),
+                    _field(
+                      label: 'Cover image link',
+                      controller: _coverUrl,
+                      hint: 'https://…',
+                      keyboardType: TextInputType.url,
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _field(
+                            label: 'Chapter you are on',
+                            controller: _currentCh,
+                            hint: '0',
+                            numeric: true,
+                            validator: _withinTotal(_totalCh, 'chapters'),
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: _field(
+                            label: 'Chapters in total',
+                            controller: _totalCh,
+                            hint: 'blank if ongoing',
+                            numeric: true,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _field(
+                            label: 'Volumes read',
+                            controller: _currentVol,
+                            hint: '0',
+                            numeric: true,
+                            validator: _withinTotal(_totalVol, 'volumes'),
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: _field(
+                            label: 'Volumes in total',
+                            controller: _totalVol,
+                            hint: 'blank if ongoing',
+                            numeric: true,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    DropdownButtonFormField<bool>(
+                      initialValue: _countsVolumes,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Track progress by',
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: false, child: Text('Chapters')),
+                        DropdownMenuItem(value: true, child: Text('Volumes')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => _countsVolumes = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 18),
+                    _field(
+                      label: 'Times re-read',
+                      controller: _rereads,
+                      hint: '0',
+                      numeric: true,
+                      keyboardType: TextInputType.number,
+                    ),
+                    const SizedBox(height: 22),
+                    const SizedBox(height: 8),
+                    _statusPicker(),
+                    const SizedBox(height: 22),
+                    _dateField(
+                      'Started',
+                      _started,
+                      () => _startedChanged = true,
+                    ),
+                    const SizedBox(height: 20),
+                    _dateField(
+                      'Finished',
+                      _finished,
+                      () => _finishedChanged = true,
+                    ),
+                    const SizedBox(height: 16),
+                    CollectionFields(
+                      value: _collection,
+                      onChanged: (v) => setState(() => _collection = v),
+                    ),
+                    const SizedBox(height: 26),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: _save,
+                        child: Text(switch ((isEdit, dup != null)) {
+                          (false, false) => 'Add to shelf',
+                          (false, true) => 'Add anyway',
+                          (true, false) => 'Save changes',
+                          (true, true) => 'Save anyway',
+                        }),
                       ),
                     ),
-                  const SizedBox(height: 18),
-                  _field(
-                    label: 'Where you read it',
-                    controller: _readUrl,
-                    hint: 'https://…',
-                    keyboardType: TextInputType.url,
-                  ),
-                  const SizedBox(height: 18),
-                  _field(
-                    label: 'Cover image link',
-                    controller: _coverUrl,
-                    hint: 'https://…',
-                    keyboardType: TextInputType.url,
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _field(
-                          label: 'Chapter you are on',
-                          controller: _currentCh,
-                          hint: '0',
-                          numeric: true,
-                          validator: _withinTotal(_totalCh, 'chapters'),
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 18),
-                      Expanded(
-                        child: _field(
-                          label: 'Chapters in total',
-                          controller: _totalCh,
-                          hint: 'blank if ongoing',
-                          numeric: true,
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
+                    if (widget.initial case final e?) ...[
+                      const SizedBox(height: 28),
+                      _history(e),
                     ],
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _field(
-                          label: 'Volumes read',
-                          controller: _currentVol,
-                          hint: '0',
-                          numeric: true,
-                          validator: _withinTotal(_totalVol, 'volumes'),
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 18),
-                      Expanded(
-                        child: _field(
-                          label: 'Volumes in total',
-                          controller: _totalVol,
-                          hint: 'blank if ongoing',
-                          numeric: true,
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  DropdownButtonFormField<bool>(
-                    initialValue: _countsVolumes,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Track progress by',
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: false, child: Text('Chapters')),
-                      DropdownMenuItem(value: true, child: Text('Volumes')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => _countsVolumes = value);
-                    },
-                  ),
-                  const SizedBox(height: 18),
-                  _field(
-                    label: 'Times re-read',
-                    controller: _rereads,
-                    hint: '0',
-                    numeric: true,
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 22),
-                  const SizedBox(height: 8),
-                  _statusPicker(),
-                  const SizedBox(height: 22),
-                  _dateField('Started', _started, () => _startedChanged = true),
-                  const SizedBox(height: 20),
-                  _dateField(
-                    'Finished',
-                    _finished,
-                    () => _finishedChanged = true,
-                  ),
-                  const SizedBox(height: 16),
-                  CollectionFields(
-                    value: _collection,
-                    onChanged: (v) => setState(() => _collection = v),
-                  ),
-                  const SizedBox(height: 26),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _save,
-                      child: Text(switch ((isEdit, dup != null)) {
-                        (false, false) => 'Add to shelf',
-                        (false, true) => 'Add anyway',
-                        (true, false) => 'Save changes',
-                        (true, true) => 'Save anyway',
-                      }),
-                    ),
-                  ),
-                  if (widget.initial case final e?) ...[
-                    const SizedBox(height: 28),
-                    _history(e),
                   ],
-                ],
+                ),
               ),
             ),
           ),
