@@ -50,6 +50,32 @@ class LibraryDisplayQuery {
   bool ignoreFilters = false;
 }
 
+/// Sorts [items] by [compare], or the reverse when [reversed]. Items with no
+/// value for the sort ([missing]) stay last in either direction.
+List<T> orderLibrary<T>(
+  List<T> items,
+  int Function(T a, T b) compare, {
+  required bool reversed,
+  bool Function(T item)? missing,
+}) {
+  final known = items.where((item) => !(missing?.call(item) ?? false)).toList()
+    ..sort(compare);
+  final unknown = items.where((item) => missing?.call(item) ?? false).toList()
+    ..sort(compare);
+  return [...(reversed ? known.reversed : known), ...unknown];
+}
+
+/// Epoch ms of a YYYY, YYYY-MM or YYYY-MM-DD date, or null when empty.
+int? libraryDateMs(String date) {
+  if (date.isEmpty) return null;
+  final parts = date.split('-').map(int.parse).toList();
+  return DateTime(
+    parts[0],
+    parts.length > 1 ? parts[1] : 1,
+    parts.length > 2 ? parts[2] : 1,
+  ).millisecondsSinceEpoch;
+}
+
 class LibraryAction {
   const LibraryAction(this.id, this.label, this.icon, this.run);
   final String id, label;

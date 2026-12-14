@@ -43,6 +43,8 @@ class MangaLibraryController extends LibraryController {
     LibraryChoice('title', 'Title'),
     LibraryChoice('progress', 'Progress'),
     LibraryChoice('rating', 'Rating'),
+    LibraryChoice('added', 'Date added'),
+    LibraryChoice('last', 'Last read'),
   ];
   @override
   int count(String shelf) =>
@@ -197,17 +199,39 @@ class MangaLibraryController extends LibraryController {
               ),
         )
         .toList();
-    entries.sort(
-      (a, b) => switch (query.sort) {
-        'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        'progress' => (b.total == null ? -1.0 : b.progress).compareTo(
-          a.total == null ? -1.0 : a.progress,
-        ),
-        'rating' => b.rating.compareTo(a.rating),
-        _ => b.lastUpdated.compareTo(a.lastUpdated),
+    int? lastRead(MangaEntry e) {
+      final dates = [
+        ...e.history.map((event) => event.at),
+        e.finishedAt,
+        e.startedAt,
+      ].whereType<int>();
+      return dates.isEmpty ? null : dates.reduce((a, b) => a > b ? a : b);
+    }
+
+    final ordered = orderLibrary<MangaEntry>(
+      entries,
+      (a, b) {
+        final order = switch (query.sort) {
+          'title' => 0,
+          'progress' => b.progress.compareTo(a.progress),
+          'rating' => b.rating.compareTo(a.rating),
+          'added' => b.addedAt.compareTo(a.addedAt),
+          'last' => (lastRead(b) ?? 0).compareTo(lastRead(a) ?? 0),
+          _ => b.lastUpdated.compareTo(a.lastUpdated),
+        };
+        if (order != 0) return order;
+        final title = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        return title != 0 ? title : a.id.compareTo(b.id);
+      },
+      reversed: query.descending,
+      missing: (entry) => switch (query.sort) {
+        'progress' => entry.total == null || entry.total! <= 0,
+        'rating' => entry.rating == 0,
+        'last' => lastRead(entry) == null,
+        _ => false,
       },
     );
-    return (query.descending ? entries.reversed : entries)
+    return ordered
         .map(
           (entry) => LibraryRowData(
             id: entry.id,

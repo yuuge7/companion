@@ -9,13 +9,14 @@ import '../core/file_export.dart';
 import '../core/library.dart';
 import 'anime_backup.dart';
 import 'anime_entry.dart';
+import 'anime_filters.dart';
 import 'anime_library.dart';
 import 'anime_screen.dart';
 
 class AnimeLibraryController extends LibraryController {
   AnimeLibraryController(this.library) : super(library);
   final AnimeLibrary library;
-  AnimeFormat? _format;
+  AnimeFilter _filter = AnimeFilter();
   @override
   CompanionMode get mode => CompanionMode.anime;
   @override
@@ -31,7 +32,7 @@ class AnimeLibraryController extends LibraryController {
   @override
   String? get error => library.error;
   @override
-  bool get hasFilters => _format != null;
+  bool get hasFilters => _filter.active;
   @override
   bool get canTag => true;
   @override
@@ -43,8 +44,12 @@ class AnimeLibraryController extends LibraryController {
   List<LibraryChoice> get sorts => const [
     LibraryChoice('recent', 'Recent'),
     LibraryChoice('title', 'Title'),
+    LibraryChoice('creator', 'Studio'),
     LibraryChoice('progress', 'Progress'),
     LibraryChoice('rating', 'Rating'),
+    LibraryChoice('added', 'Date added'),
+    LibraryChoice('last', 'Last watched'),
+    LibraryChoice('year', 'Year'),
   ];
   @override
   int count(String shelf) => shelf == 'all'
@@ -85,33 +90,16 @@ class AnimeLibraryController extends LibraryController {
   Future<void> add(BuildContext context) => _edit(context);
   @override
   Future<void> filters(BuildContext context, LibraryDisplayQuery query) async {
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Anime format'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'all'),
-            child: const Text('All formats'),
-          ),
-          ...AnimeFormat.values.map(
-            (format) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, format.name),
-              child: Text(format.label),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (choice != null) {
-      _format = choice == 'all' ? null : AnimeFormat.values.byName(choice);
+    final next = await showAnimeFilters(context, _filter, library.entries);
+    if (next != null) {
+      _filter = next;
       notifyListeners();
     }
   }
 
   @override
   void clearFilters() {
-    _format = null;
+    _filter = AnimeFilter();
     notifyListeners();
   }
 
@@ -327,9 +315,7 @@ class AnimeLibraryController extends LibraryController {
         .where(
           (entry) =>
               (query.shelf == 'all' || entry.status.name == query.shelf) &&
-              (query.ignoreFilters ||
-                  _format == null ||
-                  entry.animeFormat == _format) &&
+              (query.ignoreFilters || _filter.matches(entry)) &&
               [
                 entry.title,
                 entry.studio,
@@ -337,15 +323,38 @@ class AnimeLibraryController extends LibraryController {
               ].any((value) => value.toLowerCase().contains(search)),
         )
         .toList();
-    entries.sort(
-      (a, b) => switch (query.sort) {
-        'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        'rating' => b.rating.compareTo(a.rating),
-        'progress' => (b.progress ?? -1).compareTo(a.progress ?? -1),
-        _ => _byActivity(a, b),
+    int byTitle(AnimeEntry a, AnimeEntry b) {
+      final order = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      return order != 0 ? order : a.id.compareTo(b.id);
+    }
+
+    int newest(int? a, int? b) => (b ?? 0).compareTo(a ?? 0);
+    final ordered = orderLibrary<AnimeEntry>(
+      entries,
+      (a, b) {
+        final order = switch (query.sort) {
+          'title' => 0,
+          'creator' => a.studio.toLowerCase().compareTo(b.studio.toLowerCase()),
+          'rating' => b.rating.compareTo(a.rating),
+          'progress' => (b.progress ?? 0).compareTo(a.progress ?? 0),
+          'added' => b.addedAt.compareTo(a.addedAt),
+          'last' => newest(lastWatchedMs(a), lastWatchedMs(b)),
+          'year' => newest(a.year, b.year),
+          _ => _byActivity(a, b),
+        };
+        return order != 0 ? order : byTitle(a, b);
+      },
+      reversed: query.descending,
+      missing: (entry) => switch (query.sort) {
+        'creator' => entry.studio.isEmpty,
+        'rating' => entry.rating == 0,
+        'progress' => entry.progress == null,
+        'last' => lastWatchedMs(entry) == null,
+        'year' => entry.year == null,
+        _ => false,
       },
     );
-    return (query.descending ? entries.reversed : entries)
+    return ordered
         .map(
           (entry) => LibraryRowData(
             id: entry.id,

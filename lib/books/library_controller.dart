@@ -55,11 +55,11 @@ class BookLibraryController extends LibraryController {
   List<LibraryChoice> get sorts => const [
     LibraryChoice('recent', 'Recent'),
     LibraryChoice('title', 'Title'),
-    LibraryChoice('author', 'Author'),
+    LibraryChoice('creator', 'Author'),
     LibraryChoice('progress', 'Progress'),
     LibraryChoice('rating', 'Rating'),
     LibraryChoice('added', 'Date added'),
-    LibraryChoice('read', 'Last read'),
+    LibraryChoice('last', 'Last read'),
   ];
   @override
   int count(String shelf) => shelf == 'all'
@@ -222,11 +222,11 @@ class BookLibraryController extends LibraryController {
       ..search = query.search
       ..sort = switch (query.sort) {
         'title' => LibrarySort.title,
-        'author' => LibrarySort.author,
+        'creator' => LibrarySort.author,
         'progress' => LibrarySort.progress,
         'rating' => LibrarySort.rating,
         'added' => LibrarySort.dateAdded,
-        'read' => LibrarySort.lastRead,
+        'last' => LibrarySort.lastRead,
         _ => LibrarySort.lastEdited,
       };
     filter.descending = filter.sort.defaultDescending != query.descending;

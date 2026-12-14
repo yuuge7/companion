@@ -52,12 +52,13 @@ class FilmLibraryController extends LibraryController {
   @override
   List<LibraryChoice> get sorts => const [
     LibraryChoice('recent', 'Recent'),
-    LibraryChoice('watched', 'Last watched'),
-    LibraryChoice('edited', 'Last edited'),
-    LibraryChoice('added', 'Date added'),
     LibraryChoice('title', 'Title'),
+    LibraryChoice('creator', 'Director'),
     LibraryChoice('progress', 'Progress'),
     LibraryChoice('rating', 'Rating'),
+    LibraryChoice('added', 'Date added'),
+    LibraryChoice('last', 'Last watched'),
+    LibraryChoice('edited', 'Last edited'),
     LibraryChoice('runtime', 'Runtime'),
     LibraryChoice('year', 'Year'),
   ];
@@ -274,6 +275,9 @@ class FilmLibraryController extends LibraryController {
     entries.sort((a, b) {
       final order = switch (query.sort) {
         'title' => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        'creator' => a.director.toLowerCase().compareTo(
+          b.director.toLowerCase(),
+        ),
         'rating' => b.rating.compareTo(a.rating),
         'year' => (b.year ?? 0).compareTo(a.year ?? 0),
         'runtime' => (a.runtime ?? 1000000).compareTo(b.runtime ?? 1000000),
