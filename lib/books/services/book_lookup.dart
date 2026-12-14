@@ -25,6 +25,22 @@ class BookLookup {
   BookLookup({this._fetch});
   final Future<Uint8List> Function(Uri)? _fetch;
   Future<Uint8List> _json(Uri uri) => _fetch == null ? _get(uri) : _fetch(uri);
+
+  /// A captive portal or proxy can answer with HTML: that is a retry, not a
+  /// parser message.
+  Future<Map> _jsonMap(Uri uri) async {
+    final bytes = await _json(uri);
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is Map) return decoded;
+    } on FormatException {
+      // Reported below.
+    }
+    throw const FormatException(
+      'Open Library sent an unexpected answer. Try again or add the book manually.',
+    );
+  }
+
   static String normalizeIsbn(String value) =>
       value.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
   static bool validIsbn(String value) {
@@ -67,7 +83,8 @@ class BookLookup {
         }
         return bytes.takeBytes();
       })().timeout(const Duration(seconds: 20));
-    } on SocketException {
+    } on IOException {
+      // Also covers TLS and proxy failures, not only a missing connection.
       throw const FormatException(
         'Could not connect. Check your internet connection or add the book manually.',
       );
@@ -93,17 +110,13 @@ class BookLookup {
       final result = await edition('ISBN:${normalizeIsbn(trimmed)}');
       return result == null ? [] : [result];
     }
-    final raw = jsonDecode(
-      utf8.decode(
-        await _json(
-          Uri.https('openlibrary.org', '/search.json', {
-            'title': trimmed,
-            'limit': '12',
-            'fields': 'title,author_name,cover_i,edition_key',
-          }),
-        ),
-      ),
-    ) as Map;
+    final raw = await _jsonMap(
+      Uri.https('openlibrary.org', '/search.json', {
+        'title': trimmed,
+        'limit': '12',
+        'fields': 'title,author_name,cover_i,edition_key',
+      }),
+    );
     final docs = raw['docs'];
     return (docs is List ? docs : const [])
         .whereType<Map>()
@@ -125,17 +138,13 @@ class BookLookup {
   }
 
   Future<BookMetadata?> edition(String key) async {
-    final raw = jsonDecode(
-      utf8.decode(
-        await _json(
-          Uri.https('openlibrary.org', '/api/books', {
-            'bibkeys': key,
-            'format': 'json',
-            'jscmd': 'data',
-          }),
-        ),
-      ),
-    ) as Map;
+    final raw = await _jsonMap(
+      Uri.https('openlibrary.org', '/api/books', {
+        'bibkeys': key,
+        'format': 'json',
+        'jscmd': 'data',
+      }),
+    );
     if (raw[key] is! Map) return null;
     final b = raw[key] as Map;
     final identifiers = b['identifiers'] is Map

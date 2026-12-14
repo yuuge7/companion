@@ -325,6 +325,14 @@ class AnimeEntry {
       return value;
     }
 
+    // Imported links are only ever opened or fetched over the web, as the
+    // editor requires; anything else is dropped rather than failing the file.
+    String webUrl(String key) {
+      final value = text(key, 4000).trim();
+      final scheme = Uri.tryParse(value)?.scheme.toLowerCase();
+      return scheme == 'http' || scheme == 'https' ? value : '';
+    }
+
     final title = text('title', 1000).trim();
     if (title.isEmpty) throw const FormatException('Anime title is required.');
     final format = AnimeFormat.values.byName(text('animeFormat'));
@@ -398,12 +406,12 @@ class AnimeEntry {
       rating: rating,
       note: text('note'),
       tags: tags(),
-      posterUrl: text('posterUrl', 4000),
-      watchUrl: text('watchUrl', 4000),
+      posterUrl: webUrl('posterUrl'),
+      watchUrl: webUrl('watchUrl'),
       startedDate: date('startedDate'),
       finishedDate: date('finishedDate'),
       rewatches: number('rewatches', max: 10000) ?? 0,
-      malId: number('malId', min: 1),
+      malId: number('malId', min: 1, max: 2000000000),
       addedAt: number('addedAt', max: 8640000000000000),
       updatedAt: number('updatedAt', max: 8640000000000000),
       history: events,

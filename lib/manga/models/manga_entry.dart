@@ -53,6 +53,9 @@ class ReadEvent {
     if (v is! List || v.length < 3) return null;
     final [at, from, to, ...] = v;
     if (at is! num || from is! num || to is! num) return null;
+    if (!at.isFinite || !from.isFinite || !to.isFinite) return null;
+    // Outside DateTime's range, an event would crash every date view.
+    if (at.abs() > MangaEntry.maxTime) return null;
     return ReadEvent(at: at.toInt(), from: from.toInt(), to: to.toInt());
   }
 
@@ -296,20 +299,27 @@ class MangaEntry {
     ];
   }
 
-  static int _asInt(Object? v, [int fallback = 0]) {
-    if (v is int) return v;
-    if (v is double) return v.round();
-    if (v is String) return int.tryParse(v) ?? fallback;
-    return fallback;
-  }
-
   static int? _asIntOrNull(Object? v) {
     if (v == null) return null;
     if (v is int) return v;
-    if (v is double) return v.round();
+    if (v is double) return v.isFinite ? v.round() : null;
     if (v is String) return int.tryParse(v);
     return null;
   }
+
+  /// The furthest epoch milliseconds a [DateTime] can hold.
+  static const maxTime = 8640000000000000;
+
+  /// The editor's own limit for chapter and volume counts.
+  static const maxCount = 100000;
+
+  static int? _timeOrNull(Object? v) => switch (_asIntOrNull(v)) {
+    final t? when t.abs() <= maxTime => t,
+    _ => null,
+  };
+
+  static int? _countOrNull(Object? v) =>
+      _asIntOrNull(v)?.clamp(0, maxCount).toInt();
 
   /// Nearest half star. Whole stars stay integers, as in older backups.
   static num halfStars(Object? v) {
@@ -331,21 +341,21 @@ class MangaEntry {
       title: json['title'] as String? ?? '',
       coverUrl: json['coverUrl'] as String? ?? '',
       readUrl: json['readUrl'] as String? ?? '',
-      currentChapter: max(0, _asInt(json['currentChapter'])),
-      totalChapters: _asIntOrNull(json['totalChapters']),
-      currentVolume: max(0, _asInt(json['currentVolume'])),
-      totalVolumes: switch (_asIntOrNull(json['totalVolumes'])) {
+      currentChapter: _countOrNull(json['currentChapter']) ?? 0,
+      totalChapters: _countOrNull(json['totalChapters']),
+      currentVolume: _countOrNull(json['currentVolume']) ?? 0,
+      totalVolumes: switch (_countOrNull(json['totalVolumes'])) {
         final total? when total > 0 => total,
         _ => null,
       },
       countsVolumes: json['countsVolumes'] == true,
       status: ShelfStatus.fromJson(json['status']),
       rating: halfStars(json['rating']),
-      rereads: max(0, _asInt(json['rereads'])),
-      addedAt: _asInt(json['addedAt'], now),
-      lastUpdated: _asInt(json['lastUpdated'], now),
-      startedAt: _asIntOrNull(json['startedAt']),
-      finishedAt: _asIntOrNull(json['finishedAt']),
+      rereads: _countOrNull(json['rereads']) ?? 0,
+      addedAt: _timeOrNull(json['addedAt']) ?? now,
+      lastUpdated: _timeOrNull(json['lastUpdated']) ?? now,
+      startedAt: _timeOrNull(json['startedAt']),
+      finishedAt: _timeOrNull(json['finishedAt']),
       history: rawHistory is List
           ? rawHistory.map(ReadEvent.fromJson).nonNulls.toList()
           : const [],

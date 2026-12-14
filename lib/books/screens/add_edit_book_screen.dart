@@ -1,5 +1,6 @@
 import '../../core/physical_collection.dart';
 import '../../core/widgets/collection_fields.dart';
+import '../../core/widgets/revealed_error.dart';
 import '../services/book_lookup.dart';
 import 'book_lookup_screen.dart';
 
@@ -124,6 +125,9 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
         }
         if (number && (int.tryParse(v) ?? 0) <= 0) {
           return 'Enter a positive whole number.';
+        }
+        if (name == 'Total pages' && int.parse(v) > 100000) {
+          return 'Use at most 100,000 pages.';
         }
         if (name == 'Publication year' && (int.tryParse(v) ?? 10000) > 9999) {
           return 'Enter a valid year.';
@@ -579,11 +583,14 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
               field('Tags / genres'),
               field('Personal notes', lines: 4),
               if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: context.c.danger),
+                RevealedError(
+                  message: _error!,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: context.c.danger),
+                    ),
                   ),
                 ),
               FilledButton(

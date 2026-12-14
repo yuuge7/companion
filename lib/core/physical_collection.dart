@@ -134,7 +134,9 @@ class PhysicalCollection {
   static final _volumePart = RegExp(r'^(\d{1,6})(?:\s*-\s*(\d{1,6}))?$');
 
   static List<int> parseVolumes(String text) {
-    final result = <int>{};
+    // Ranges are merged before expanding, so overlapping wide ranges cost
+    // no more than the 10,000 volumes they can cover.
+    final ranges = <(int, int)>[];
     final parts = text
         .split(',')
         .map((s) => s.trim())
@@ -156,8 +158,17 @@ class PhysicalCollection {
           'Volumes must be between 1 and 10,000, in ascending ranges.',
         );
       }
-      result.addAll([for (var i = first; i <= last; i++) i]);
+      ranges.add((first, last));
     }
-    return result.toList()..sort();
+    ranges.sort((a, b) => a.$1.compareTo(b.$1));
+    final result = <int>[];
+    var next = 1;
+    for (final (first, last) in ranges) {
+      for (var i = first < next ? next : first; i <= last; i++) {
+        result.add(i);
+      }
+      if (last + 1 > next) next = last + 1;
+    }
+    return result;
   }
 }

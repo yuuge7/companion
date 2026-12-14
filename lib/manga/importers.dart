@@ -165,10 +165,14 @@ int? _parseDate(Object? raw) {
 }
 
 int _toInt(Object? v) {
-  if (v is int) return v;
-  if (v is double) return v.round();
-  if (v is String) return int.tryParse(v.trim()) ?? 0;
-  return 0;
+  final n = switch (v) {
+    int() => v,
+    // 1e400 reads as infinity, which cannot be rounded.
+    double() => v.isFinite ? v.round() : 0,
+    String() => int.tryParse(v.trim()) ?? 0,
+    _ => 0,
+  };
+  return min(n, MangaEntry.maxCount);
 }
 
 // ------------------------------------------------------------ MyAnimeList
@@ -232,7 +236,8 @@ List<MangaEntry>? parseMalXml(String xml) {
 int? _malUpdated(String block, int now) {
   final seconds = int.tryParse(_xmlField(block, 'my_last_updated').trim());
   if (seconds == null || seconds <= 0) return null;
-  return min(seconds * 1000, now);
+  // Checked before multiplying, which could overflow.
+  return seconds > now ~/ 1000 ? now : seconds * 1000;
 }
 
 /// MAL writes statuses as words, some third-party exports as numbers.
@@ -378,8 +383,13 @@ List<MangaEntry>? parseMihonBackup(Uint8List data) {
       final (field, wire) = r.tag();
       if (field == 1 && wire == 2) {
         sawManga = true;
-        final entry = _mihonManga(r.message());
-        if (entry != null) out.add(entry);
+        final message = r.message();
+        try {
+          final entry = _mihonManga(message);
+          if (entry != null) out.add(entry);
+        } catch (_) {
+          // One damaged title must not cost the rest of the library.
+        }
       } else {
         r.skip(wire);
       }
@@ -458,16 +468,21 @@ MangaEntry? _mihonManga(_Proto r) {
   title = title.trim();
   if (!favorite || title.isEmpty) return null;
 
-  var current = maxRead >= 0 ? maxRead.floor() : readCount;
-  if (trackedRead.floor() > current) current = trackedRead.floor();
+  int whole(double v) =>
+      v.isFinite ? v.floor().clamp(0, MangaEntry.maxCount).toInt() : 0;
+  var current = min(
+    maxRead >= 0 ? whole(maxRead) : readCount,
+    MangaEntry.maxCount,
+  );
+  if (whole(trackedRead) > current) current = whole(trackedRead);
 
   // 2 = completed, 4 = publishing finished. Only then is the last chapter
   // the source lists also the last one there is.
   int? total;
   if (trackedTotal > 0) {
-    total = trackedTotal;
+    total = min(trackedTotal, MangaEntry.maxCount);
   } else if ((publishStatus == 2 || publishStatus == 4) && maxSeen >= 1) {
-    total = maxSeen.floor();
+    total = whole(maxSeen);
   }
   // Never further than the series goes, when its length is known.
   if (total != null && current > total) current = total;
@@ -487,14 +502,17 @@ MangaEntry? _mihonManga(_Proto r) {
     addedAt: added,
     startedAt: _asMs(started),
     finishedAt: done ? _asMs(finished) : null,
-    lastUpdated: lastRead > 0 ? lastRead : (_asMs(modified) ?? added),
+    lastUpdated: lastRead > 0 && lastRead <= MangaEntry.maxTime
+        ? lastRead
+        : (_asMs(modified) ?? added),
   );
 }
 
 /// Mihon stores some times in seconds and some in ms; normalise to ms.
 int? _asMs(int v) {
   if (v <= 0) return null;
-  return v < 100000000000 ? v * 1000 : v;
+  final ms = v < 100000000000 ? v * 1000 : v;
+  return ms > MangaEntry.maxTime ? null : ms;
 }
 
 ({double number, bool read}) _mihonChapter(_Proto r) {

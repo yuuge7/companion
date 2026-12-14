@@ -315,9 +315,18 @@ class AppState extends ChangeNotifier {
     // as it was before the last real import.
     if (!replace && !plan.rows.any((r) => r.useIncoming)) return;
     // Commit the snapshot BEFORE changing the shelf, including merge imports.
+    final (oldSnapshot, oldSnapshotAt) = (_store.snapshot, _store.snapshotAt);
     _store.snapshot = entries.map((e) => e.copy()).toList();
     _store.snapshotAt = DateTime.now().millisecondsSinceEpoch;
-    await _store.save(entries);
+    try {
+      await _store.save(entries);
+    } catch (_) {
+      // A snapshot that was never written must not replace the one on disk
+      // at the next save.
+      _store.snapshot = oldSnapshot;
+      _store.snapshotAt = oldSnapshotAt;
+      rethrow;
+    }
     if (replace) {
       final now = DateTime.now().millisecondsSinceEpoch;
       _store.trash.addAll(entries.map((e) => TrashEntry(e.copy(), now)));

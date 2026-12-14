@@ -11,6 +11,7 @@ import 'screens/stats_screen.dart';
 import 'services/library_model.dart';
 import 'services/export_service.dart';
 import 'services/library_query.dart';
+import 'services/storage_service.dart' show LibraryFormatException;
 import 'services/theme_notifier.dart';
 import 'widgets/library_filters.dart';
 import 'widgets/set_page_dialog.dart';
@@ -136,9 +137,14 @@ class BookLibraryController extends LibraryController {
   );
   Future<void> _export(BuildContext context, String format) async {
     // Only the complete backup carries trash, as in Backups & files.
-    final saved = await ExportService(
-      library.storage,
-    ).export(format == 'bcbackup' ? library.allBooks : library.books, format);
+    final String? saved;
+    try {
+      saved = await ExportService(
+        library.storage,
+      ).export(format == 'bcbackup' ? library.allBooks : library.books, format);
+    } on LibraryFormatException catch (e) {
+      throw LibraryActionError(e.message);
+    }
     if (saved != null && context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Saved $saved')));

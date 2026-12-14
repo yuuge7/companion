@@ -505,7 +505,17 @@ class CompanionBackup {
       try {
         await atomicWrite(journal, utf8.encode(_finishedJournal));
       } on FileSystemException {
-        // Nothing more can be done; the restore itself has finished.
+        // A rename needs no free space. Without it, a pending journal would
+        // roll the finished restore back at the next start.
+        try {
+          await journal.rename(
+            '${journal.path}.kept-${DateTime.now().microsecondsSinceEpoch}',
+          );
+        } on FileSystemException {
+          throw const FormatException(
+            'Your backup was restored, but Companion could not record that it finished. Free some space and restore it again, or the next start may return your previous libraries.',
+          );
+        }
       }
     }
     await _pruneKept();
@@ -533,6 +543,21 @@ class CompanionBackup {
         await for (final entry in folder.list(followLinks: false)) {
           if (entry is File &&
               p.basename(entry.path).startsWith('$base.kept-')) {
+            kept.add((entry, await entry.lastModified()));
+          }
+        }
+        kept.sort((a, b) => b.$2.compareTo(a.$2));
+        for (final (file, _) in kept.skip(_keptCopies)) {
+          await file.delete();
+        }
+      }
+      // Unreadable snapshots set aside by restores are never listed as
+      // snapshots, so only the newest few are kept here.
+      final snapshots = Directory(p.join(folder.path, 'snapshots'));
+      if (await snapshots.exists()) {
+        final kept = <(File, DateTime)>[];
+        await for (final entry in snapshots.list(followLinks: false)) {
+          if (entry is File && entry.path.contains('.bcbackup.kept-')) {
             kept.add((entry, await entry.lastModified()));
           }
         }

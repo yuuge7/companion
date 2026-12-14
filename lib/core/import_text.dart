@@ -43,16 +43,21 @@ bool _isXml(String text) => RegExp(
   caseSensitive: false,
 ).hasMatch(text.replaceFirst(RegExp(r'^(?:\s|<!--[\s\S]*?-->)*'), ''));
 
-/// Reads data only. HTML exports are never executed or loaded in a web view.
-String readImportText(Uint8List bytes) {
+/// UTF-8 text, or Latin-1 for older exports and pages saved on Windows,
+/// without a byte order mark.
+String decodeImportBytes(List<int> bytes) {
   String decoded;
   try {
     decoded = utf8.decode(bytes);
   } on FormatException {
-    // Older exports and pages saved on Windows can be Latin-1 or Windows-1252.
     decoded = latin1.decode(bytes);
   }
-  final text = decoded.replaceFirst('\uFEFF', '').trim();
+  return decoded.replaceFirst('\uFEFF', '');
+}
+
+/// Reads data only. HTML exports are never executed or loaded in a web view.
+String readImportText(Uint8List bytes) {
+  final text = decodeImportBytes(bytes).trim();
   // MyAnimeList exports are XML. Any other markup is an HTML export or page,
   // which may start with any element (<div>, <table>, <meta>) or a comment.
   if (!text.startsWith('<') || _isXml(text)) return text;

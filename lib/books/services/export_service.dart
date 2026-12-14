@@ -124,7 +124,7 @@ class ExportService {
       'csv' => utf8.encode(csvText(books)),
       'html' => utf8.encode(htmlText(books)),
       'pdf' => await pdfBytes(books),
-      _ => await storage.backupBytes(books),
+      _ => await storage.exportBackupBytes(books),
     };
     return storage.saveExport('book_companion.$format', bytes);
   }

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +8,7 @@ import '../diagnostics.dart';
 import 'import_sheet.dart';
 import 'trash_sheet.dart';
 import '../../core/file_export.dart';
+import '../../core/import_text.dart';
 import '../format.dart';
 import '../storage.dart';
 import '../theme.dart';
@@ -146,7 +145,9 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         );
         return;
       }
-      final document = await ShelfStore.parseInBackground(utf8.decode(bytes));
+      final document = await ShelfStore.parseInBackground(
+        decodeImportBytes(bytes),
+      );
       if (!document.valid) {
         _snack(document.error!);
         return;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/library.dart';
 import '../../core/title_lookup.dart';
 import '../../core/title_lookup_screen.dart';
+import '../../core/widgets/revealed_error.dart';
 
 import '../app_state.dart';
 import '../import_plan.dart';
@@ -205,6 +206,11 @@ class _EditSheetState extends State<_EditSheet> {
     super.dispose();
   }
 
+  static bool _wholeNumberUpTo(String text, int max) {
+    final n = int.tryParse(text);
+    return n != null && n >= 0 && n <= max;
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _formError = null);
@@ -287,9 +293,9 @@ class _EditSheetState extends State<_EditSheet> {
           seasonTotal > 100000 ||
           seasons.length > 1000 ||
           (_watched.text.trim().isNotEmpty &&
-              int.tryParse(_watched.text.trim()) == null)) {
+              !_wholeNumberUpTo(_watched.text.trim(), 100000))) {
         setState(
-          () => _formError = 'Check the episode counts. Use positive season lengths and at most 100,000 episodes.',
+          () => _formError = 'Check the episode counts. Use positive season lengths and at most 100,000 episodes, watched or total.',
         );
         return;
       }
@@ -868,11 +874,14 @@ class _EditSheetState extends State<_EditSheet> {
                   if (isSeen || _viewings.isNotEmpty) _viewingLog(),
                   const SizedBox(height: 26),
                   if (_formError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        _formError!,
-                        style: Type.bodySm.copyWith(color: context.tk.danger),
+                    RevealedError(
+                      message: _formError!,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          _formError!,
+                          style: Type.bodySm.copyWith(color: context.tk.danger),
+                        ),
                       ),
                     ),
                   SizedBox(

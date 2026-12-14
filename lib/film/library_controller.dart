@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
@@ -8,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/backup_type.dart';
 import '../core/library.dart';
 import '../core/file_export.dart';
+import '../core/import_text.dart';
 import 'app_state.dart';
 import 'format.dart';
 import 'models/shelf_entry.dart';
@@ -147,7 +147,7 @@ class FilmLibraryController extends LibraryController {
       );
     }
     final document = await ShelfStore.parseInBackground(
-      utf8.decode(await file.readAsBytes()),
+      decodeImportBytes(await file.readAsBytes()),
     );
     if (!document.valid) throw LibraryActionError(document.error!);
     if (context.mounted) await showImportSheet(context, state, document);

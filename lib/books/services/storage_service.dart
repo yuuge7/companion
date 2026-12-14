@@ -533,8 +533,16 @@ class StorageService {
       return decodeBackup(bytes);
     }
     // JSON never grants access to arbitrary paths on the importing phone.
+    final String text;
+    try {
+      text = utf8.decode(bytes);
+    } on FormatException {
+      throw const LibraryFormatException(
+        'This file is not UTF-8 library JSON. Nothing was imported.',
+      );
+    }
     return ImportData(
-      parseJson(utf8.decode(bytes))
+      parseJson(text)
           .map((b) => b.copyWith(coverImagePath: null, updatedAt: b.updatedAt))
           .toList(),
     );
@@ -556,7 +564,19 @@ class StorageService {
   }
 
   Future<String?> exportBooks(List<Book> books) async =>
-      saveExport('book_companion.bcbackup', await backupBytes(books));
+      saveExport('book_companion.bcbackup', await exportBackupBytes(books));
+
+  /// [backupBytes] for a file that leaves the app: it must be importable.
+  Future<Uint8List> exportBackupBytes(List<Book> books) async {
+    final bytes = await backupBytes(books);
+    if (bytes.length > maxImportBytes) {
+      throw const LibraryFormatException(
+        'This backup would exceed 100 MB and could not be imported again. Remove some covers or export JSON instead.',
+      );
+    }
+    return bytes;
+  }
+
   Future<String?> saveExport(String name, List<int> bytes) async =>
       (await FilePicker.saveFile(
         dialogTitle: 'Save $name',
