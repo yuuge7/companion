@@ -194,7 +194,8 @@ flutter build apk --release
 ```
 
 The APK is written to `build/app/outputs/flutter-apk/app-release.apk`. Without local
-signing configuration, a contributor's release build uses development signing.
+signing configuration a release build stops with an error; contributors set
+`COMPANION_ALLOW_DEBUG_RELEASE=true` to build one with development signing.
 Contributors can build and test without the maintainer's private key.
 
 Golden images are captured on Windows with the pinned Flutter version. Use Windows

@@ -2,7 +2,6 @@ import '../core/import_picker.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/backup_type.dart';
 import '../core/file_export.dart';
@@ -190,6 +189,10 @@ class AnimeLibraryController extends LibraryController {
         AnimeBackup.parse,
         await file.readAsBytes(),
       );
+      // Replacing with nothing would move the whole library to trash.
+      if (entries.isEmpty) {
+        throw const FormatException('This file has no anime titles to import.');
+      }
       if (!context.mounted) return;
       final replace = await openLibraryPage<bool>(
         context,
@@ -228,7 +231,7 @@ class AnimeLibraryController extends LibraryController {
           (context) => _export(context, true),
         ),
       ],
-      description: 'Anime Companion JSON, Anime-Planet anime JSON/HTML or MyAnimeList anime XML, including gzip. JSON is the complete anime backup.',
+      description: 'Anime Companion JSON, Anime-Planet anime JSON/HTML or MyAnimeList anime XML, including gzip. JSON keeps every anime title and its history; trash stays on this device.',
     ),
   );
   @override
@@ -453,23 +456,18 @@ class AnimeLibraryController extends LibraryController {
                   halfStars: true,
                 ),
               ),
-              LibraryAction(
-                'rewatch',
-                'Start rewatch',
-                Icons.replay,
-                (_) => library.save(entry.rewatch()),
-              ),
+              if (entry.status == AnimeStatus.completed)
+                LibraryAction(
+                  'rewatch',
+                  'Start rewatch',
+                  Icons.replay,
+                  (_) => library.save(entry.rewatch()),
+                ),
               if (entry.watchUrl.isNotEmpty)
                 LibraryAction('link', 'Open watch link', Icons.open_in_new, (
                   _,
                 ) async {
-                  final uri = Uri.tryParse(entry.watchUrl);
-                  if (uri == null ||
-                      !['http', 'https'].contains(uri.scheme) ||
-                      !await launchUrl(
-                        uri,
-                        mode: LaunchMode.externalApplication,
-                      )) {
+                  if (!await openWebLink(entry.watchUrl)) {
                     throw const LibraryActionError(
                       'Could not open this watch link. Check it in Edit title.',
                     );

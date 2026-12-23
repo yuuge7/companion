@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/backup_type.dart';
 import '../core/library.dart';
@@ -76,7 +75,11 @@ class FilmLibraryController extends LibraryController {
       if (initial == null) {
         await state.add(entry);
       } else {
-        await state.update(entry);
+        try {
+          await state.update(entry);
+        } on StateError catch (error) {
+          throw LibraryActionError(error.message);
+        }
       }
     }
   }
@@ -88,7 +91,7 @@ class FilmLibraryController extends LibraryController {
     context,
     LibraryDataPage(
       controller: this,
-      description: 'Screen Companion JSON backups and legacy film arrays. JSON is the complete film and series backup; CSV is a report.',
+      description: 'Screen Companion JSON backups and legacy film arrays. JSON keeps every title and its viewing history; trash stays on this device. CSV is a report.',
       actions: [
         LibraryAction(
           'import',
@@ -397,13 +400,7 @@ class FilmLibraryController extends LibraryController {
                 LibraryAction('link', 'Open watch link', Icons.open_in_new, (
                   _,
                 ) async {
-                  final uri = Uri.tryParse(entry.watchUrl);
-                  if (uri == null ||
-                      !['http', 'https'].contains(uri.scheme) ||
-                      !await launchUrl(
-                        uri,
-                        mode: LaunchMode.externalApplication,
-                      )) {
+                  if (!await openWebLink(entry.watchUrl)) {
                     throw const LibraryActionError(
                       'Could not open this watch link. Check it in Edit title.',
                     );

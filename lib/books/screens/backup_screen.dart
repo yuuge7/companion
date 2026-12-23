@@ -77,7 +77,10 @@ class _BackupScreenState extends State<BackupScreen> {
     final library = context.read<LibraryModel>();
     final data = snapshot == null
         ? await library.storage.pickImport()
-        : library.storage.decodeBackup(await snapshot.readAsBytes());
+        : await library.storage.decodeBackupFile(
+            snapshot.path,
+            limit: StorageService.maxSnapshotBytes,
+          );
     // Opened straight into an import, the library may still be loading; the
     // preview needs it.
     await library.settle();

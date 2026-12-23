@@ -12,7 +12,10 @@ import org.json.JSONObject
 class TonightWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
-        Thread { try { update(context) } finally { pending.finish() } }.start()
+        Thread {
+            // An uncaught error on this thread would kill the app's process.
+            try { update(context) } catch (_: Exception) {} finally { pending.finish() }
+        }.start()
     }
     companion object {
         fun refresh(context: Context) {

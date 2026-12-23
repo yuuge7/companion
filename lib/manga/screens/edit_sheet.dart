@@ -112,6 +112,7 @@ class _EditSheetState extends State<_EditSheet> {
       if (item.chapters != null) _totalCh.text = '${item.chapters}';
       _error = null;
     });
+    _markDirty();
   }
 
   @override
@@ -306,6 +307,7 @@ class _EditSheetState extends State<_EditSheet> {
           if (!mounted || date == null) return;
           controller.text = _dateText(date.millisecondsSinceEpoch);
           changed();
+          _markDirty();
         },
       ),
     ),
@@ -603,7 +605,10 @@ class _EditSheetState extends State<_EditSheet> {
                     const SizedBox(height: 16),
                     CollectionFields(
                       value: _collection,
-                      onChanged: (v) => setState(() => _collection = v),
+                      onChanged: (v) {
+                        setState(() => _collection = v);
+                        _markDirty();
+                      },
                     ),
                     const SizedBox(height: 26),
                     SizedBox(

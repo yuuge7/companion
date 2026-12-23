@@ -489,8 +489,6 @@ class LibraryModel extends ChangeNotifier {
     }
     return merged.values.toList();
   }, recovery: true);
-  Future<bool> importReplace(List<Book> books) =>
-      importData(ImportData(books), ImportMode.replace);
   Future<String?> export() => storage.exportBooks(_books);
   Future<void> refreshWidget({bool private = false}) async {
     try {

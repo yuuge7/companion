@@ -109,7 +109,14 @@ class AppState extends ChangeNotifier {
   /// widget.
   Future<void> reloadFromDisk() async {
     final edits = _edits;
-    final fresh = await _store.reload();
+    final List<MangaEntry> fresh;
+    try {
+      fresh = await _store.reload();
+    } catch (error, stack) {
+      // Runs unawaited on resume; the shelf in memory stays as it is.
+      Diagnostics.record(error, stack, source: 'manga reload');
+      return;
+    }
     // A change made meanwhile is newer and already queued to be saved.
     if (edits != _edits) return;
     _version++;
@@ -126,7 +133,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _replace(MangaEntry next) async {
     final i = _entries.indexWhere((e) => e.id == next.id);
-    if (i < 0) return;
+    if (i < 0) throw StateError('This title is no longer on your shelf.');
     _entries[i] = next;
     await _persist();
   }
@@ -135,10 +142,6 @@ class AppState extends ChangeNotifier {
 
   int countFor(ShelfStatus status) =>
       _entries.where((e) => e.status == status).length;
-
-  /// Chapters counted across a given slice of the shelf.
-  int chaptersIn(List<MangaEntry> list) =>
-      list.fold(0, (sum, e) => sum + e.currentChapter);
 
   List<MangaEntry> visible(ShelfStatus status, String search) {
     final q = search.trim().toLowerCase();
@@ -418,6 +421,18 @@ class AppState extends ChangeNotifier {
           partial &&
           inc.currentChapter == 0 &&
           (mine.currentChapter > 0 || !inc.countsVolumes);
+      final chapter = _mergedChapter(mine, inc, partial);
+      final volume = _mergedVolume(mine, inc, partial);
+      // Mihon marks every unfinished favourite as reading; it knows nothing
+      // of on hold, dropped or planned. New progress still moves a planned,
+      // on-hold or finished title to reading, as stepping a chapter does.
+      final advanced =
+          (chapter ?? inc.currentChapter) > mine.currentChapter ||
+          (volume ?? inc.currentVolume) > mine.currentVolume;
+      final keepStatus =
+          source == BackupSource.mihon &&
+          inc.status != ShelfStatus.read &&
+          (mine.status == ShelfStatus.dropped || !advanced);
       // Other trackers' files carry less than ours (no cover, no rating,
       // no history), so keep what the shelf has wherever the file is blank.
       updated.add(
@@ -428,10 +443,11 @@ class AppState extends ChangeNotifier {
               : mine.addedAt,
           coverUrl: inc.coverUrl.isEmpty ? mine.coverUrl : null,
           readUrl: inc.readUrl.isEmpty ? mine.readUrl : null,
+          status: keepStatus ? mine.status : null,
           // A file that only counts volumes says nothing about chapters.
-          currentChapter: _mergedChapter(mine, inc, partial),
+          currentChapter: chapter,
           totalChapters: inc.totalChapters ?? mine.totalChapters,
-          currentVolume: _mergedVolume(mine, inc, partial),
+          currentVolume: volume,
           totalVolumes:
               inc.totalVolumes ?? (partial ? mine.totalVolumes : null),
           countsVolumes: keepUnit ? mine.countsVolumes : null,

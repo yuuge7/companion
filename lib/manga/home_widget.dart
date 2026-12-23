@@ -12,7 +12,7 @@ Future<void> refreshHomeWidget() async {
     await _channel.invokeMethod<void>('refresh');
   } on MissingPluginException {
     // No native side: nothing to refresh.
-  } on PlatformException {
+  } catch (_) {
     // The widget is a convenience; never fail a save over it.
   }
 }

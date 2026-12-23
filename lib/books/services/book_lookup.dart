@@ -165,7 +165,7 @@ class BookLookup {
       publisher: _names(b['publishers']),
       year: year == null ? null : int.tryParse(year[1]!),
       pages: pages is int && pages > 0 ? pages : null,
-      coverUrl: cover is Map ? _text(cover['large']) : '',
+      coverUrl: cover is Map ? _coverUrl(_text(cover['large'])) : '',
       edition: key,
     );
   }
@@ -183,13 +183,17 @@ class BookLookup {
             .join(', ')
       : '';
 
+  /// Only Open Library's cover host is shown or downloaded.
+  static bool _trustedCover(Uri? uri) =>
+      uri != null &&
+      uri.host == 'covers.openlibrary.org' &&
+      uri.scheme == 'https';
+  static String _coverUrl(String url) =>
+      _trustedCover(Uri.tryParse(url)) ? url : '';
+
   Future<Uint8List?> cover(String url) async {
     final uri = Uri.tryParse(url);
-    if (uri == null ||
-        uri.host != 'covers.openlibrary.org' ||
-        uri.scheme != 'https') {
-      return null;
-    }
+    if (uri == null || !_trustedCover(uri)) return null;
     try {
       return await _get(uri, maxBytes: 5 * 1024 * 1024);
     } catch (_) {

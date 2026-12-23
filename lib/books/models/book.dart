@@ -113,10 +113,6 @@ class Book {
       sessions.where((s) => s.isOpen).firstOrNull;
   int get timesRead => sessions.where((s) => !s.isOpen).length;
   bool get isReread => timesRead > 1;
-  DateTime? get lastFinished => sessions
-      .where((s) => !s.isOpen)
-      .map((s) => s.endDate!)
-      .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
   DateTime? get lastRead {
     DateTime? latest;
     for (final s in sessions) {

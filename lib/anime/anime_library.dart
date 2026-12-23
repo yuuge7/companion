@@ -180,7 +180,11 @@ class AnimeLibrary extends ChangeNotifier {
   Future<String> remove(String id) async {
     late String trashId;
     await _change(() {
-      final row = _trashRow(_entries.firstWhere((e) => e.id == id));
+      final entry = _entries.where((e) => e.id == id).firstOrNull;
+      if (entry == null) {
+        throw const FormatException('This anime is no longer in the library.');
+      }
+      final row = _trashRow(entry);
       trashId = row['trashId'] as String;
       _trash = [..._trash, row];
       _entries = _entries.where((e) => e.id != id).toList();
@@ -213,22 +217,28 @@ class AnimeLibrary extends ChangeNotifier {
     List<AnimeEntry> incoming, {
     required bool replace,
   }) => _change(() {
-    _snapshot = _entries.toList();
+    final before = _entries.toList();
     if (replace) {
       _trash = [..._trash, ..._entries.map(_trashRow)];
       _entries = incoming.toList();
     } else {
       final merged = AnimeImportIndex(_entries);
+      var changed = false;
       for (final entry in incoming) {
         final index = merged.matchIndex(entry);
         if (index < 0) {
           merged.add(entry);
+          changed = true;
         } else if (entry.importUpdates(merged.entries[index])) {
           merged.replace(index, entry.importOver(merged.entries[index]));
+          changed = true;
         }
       }
+      // A merge that changes nothing keeps the earlier pre-import library.
+      if (!changed) return;
       _entries = merged.entries;
     }
+    _snapshot = before;
   });
   Future<void> restoreSnapshot() => _change(() {
     if (_snapshot == null) return;

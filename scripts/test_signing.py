@@ -77,6 +77,18 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(export.read_text(), 'original export')
             self.assertEqual(key.read_bytes(), b'existing keystore')
 
+    def test_gradle_properties_escape_backslashes_and_leading_blanks(self):
+        text = signing.gradle_properties_text({'storeFile': 'k.jks', 'storePassword': 'a\\b',
+                                               'keyAlias': 'companion', 'keyPassword': ' x'})
+        self.assertIn('storePassword=a\\\\b\n', text)
+        self.assertIn('keyPassword=\\ x\n', text)
+
+    def test_gradle_properties_escape_non_ascii(self):
+        text = signing.gradle_properties_text({'storeFile': 'k.jks', 'storePassword': 'pä\U0001F511',
+                                               'keyAlias': 'companion', 'keyPassword': 'x'})
+        self.assertIn('storePassword=p\\u00e4\\ud83d\\udd11\n', text)
+        self.assertTrue(text.isascii())
+
     def test_metadata_rejects_wrong_package_version_and_debuggable_apks(self):
         valid = "package: name='io.github.yuuge7.companion' versionCode='4' versionName='1.2.0'\n"
         with patch.object(signing, 'android_tool', return_value='aapt'):

@@ -220,6 +220,11 @@ class CompanionBackup {
       if (bytes.length > maxBytes) {
         throw const FormatException('Backup exceeds 150 MB.');
       }
+      checkZipHeaders(
+        bytes,
+        maxBytes,
+        () => const FormatException('Unsafe or oversized backup.'),
+      );
       final decoder = ZipDecoder();
       final archive = decoder.decodeBytes(bytes);
       final headers = decoder.directory.fileHeaders;
@@ -489,7 +494,13 @@ class CompanionBackup {
           rollbackFailed = true;
         }
       }
-      if (!rollbackFailed) await (await _journal).delete();
+      // The previous libraries are back. A journal left pending would
+      // restore them again at the next start, over any change made since.
+      if (!rollbackFailed && !await _closeJournal()) {
+        throw const FormatException(
+          'Restore could not finish. Your previous libraries have been restored. Free some space and restart Companion before making changes.',
+        );
+      }
       throw FormatException(
         rollbackFailed
             ? 'Restore stopped. Restart Companion to recover your previous libraries. The recovery backup has been kept.'
@@ -498,27 +509,37 @@ class CompanionBackup {
     }
     // Every step succeeded: a journal that cannot be deleted must not roll
     // back the finished restore, now or when the app next starts.
+    if (!await _closeJournal()) {
+      throw const FormatException(
+        'Your backup was restored, but Companion could not record that it finished. Free some space and restore it again, or the next start may return your previous libraries.',
+      );
+    }
+    await _pruneKept();
+  }
+
+  /// Marks the restore journal as no longer pending. False if it is still
+  /// pending, so the next start would restore the recovery copy.
+  Future<bool> _closeJournal() async {
     final journal = await _journal;
     try {
       await journal.delete();
+      return true;
     } on FileSystemException {
       try {
         await atomicWrite(journal, utf8.encode(_finishedJournal));
+        return true;
       } on FileSystemException {
-        // A rename needs no free space. Without it, a pending journal would
-        // roll the finished restore back at the next start.
+        // A rename needs no free space.
         try {
           await journal.rename(
             '${journal.path}.kept-${DateTime.now().microsecondsSinceEpoch}',
           );
+          return true;
         } on FileSystemException {
-          throw const FormatException(
-            'Your backup was restored, but Companion could not record that it finished. Free some space and restore it again, or the next start may return your previous libraries.',
-          );
+          return false;
         }
       }
     }
-    await _pruneKept();
   }
 
   static Future<bool> _isFinished(File journal) async {

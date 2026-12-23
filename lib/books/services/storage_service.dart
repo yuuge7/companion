@@ -61,7 +61,9 @@ Uint8List cleanCover(Uint8List bytes) {
       height: max(1, (upright.height * scale).floor()),
     );
   }
-  final clean = img.Image(width: upright.width, height: upright.height);
+  // JPEG has no alpha: back transparent covers with white, not black.
+  final clean = img.Image(width: upright.width, height: upright.height)
+    ..clear(img.ColorRgb8(255, 255, 255));
   img.compositeImage(clean, upright);
   return img.encodeJpg(clean, quality: 85);
 }
@@ -70,6 +72,9 @@ class StorageService {
   StorageService({this._directory});
   final Directory? _directory;
   static const maxImportBytes = 100 * 1024 * 1024;
+
+  /// Snapshots never leave the device, so they may outgrow an import.
+  static const maxSnapshotBytes = 512 * 1024 * 1024;
   Future<Directory> get directory async =>
       _directory ?? await getApplicationDocumentsDirectory();
   Future<File> file(String name) async =>
@@ -134,7 +139,10 @@ class StorageService {
 
   List<Book> parseJson(String raw) {
     try {
-      final decoded = jsonDecode(raw);
+      // Windows editors save UTF-8 with a byte order mark.
+      final decoded = jsonDecode(
+        raw.startsWith('\uFEFF') ? raw.substring(1) : raw,
+      );
       requireBackupType(decoded, CompanionMode.books);
       final List<dynamic> rows;
       if (decoded is List) {
@@ -401,16 +409,42 @@ class StorageService {
     return Uint8List.fromList(ZipEncoder().encode(complete));
   }
 
+  /// [decodeBackup] for the file at [path], read and inflated off the UI
+  /// isolate: a large backup takes seconds, and its bytes are never copied
+  /// between isolates.
+  Future<ImportData> decodeBackupFile(
+    String path, {
+    int limit = maxImportBytes,
+  }) => compute(_decodeFile, (this, path, limit));
+
+  static Future<ImportData> _decodeFile(
+    (StorageService, String, int) job,
+  ) async {
+    final (storage, path, limit) = job;
+    final file = File(path);
+    if (await file.length() > limit) {
+      throw LibraryFormatException(
+        'Backup exceeds ${limit ~/ (1024 * 1024)} MB.',
+      );
+    }
+    return storage.decodeBackup(await file.readAsBytes(), limit: limit);
+  }
+
   /// [sharedCovers] holds already verified covers by checksum, for archives
   /// made by [detachCovers].
   ImportData decodeBackup(
     Uint8List bytes, {
     Map<String, Uint8List> sharedCovers = const {},
+    int limit = maxImportBytes,
   }) {
+    final megabytes = '${limit ~/ (1024 * 1024)} MB';
+    LibraryFormatException tooLarge() =>
+        LibraryFormatException('Expanded backup exceeds $megabytes.');
     try {
-      if (bytes.length > maxImportBytes) {
-        throw const LibraryFormatException('Backup exceeds 100 MB.');
+      if (bytes.length > limit) {
+        throw LibraryFormatException('Backup exceeds $megabytes.');
       }
+      checkZipHeaders(bytes, limit, tooLarge);
       final decoder = ZipDecoder();
       final archive = decoder.decodeBytes(bytes);
       final names = decoder.directory.fileHeaders
@@ -432,18 +466,12 @@ class StorageService {
             'Backup contains an unsafe file path.',
           );
         }
-        if (total + entry.size > maxImportBytes) {
-          throw const LibraryFormatException('Expanded backup exceeds 100 MB.');
-        }
+        if (total + entry.size > limit) throw tooLarge();
         if (files.containsKey(entry.name)) {
           throw const LibraryFormatException('Duplicate backup file.');
         }
         // Headers can lie about sizes; count what actually inflates.
-        final content = readZipEntry(
-          entry,
-          maxImportBytes - total,
-          () => const LibraryFormatException('Expanded backup exceeds 100 MB.'),
-        );
+        final content = readZipEntry(entry, limit - total, tooLarge);
         total += content.length;
         files[entry.name] = content;
       }
@@ -464,9 +492,9 @@ class StorageService {
           continue;
         }
         total += cover.length;
-        if (total > maxImportBytes) {
-          throw const LibraryFormatException(
-            'Book covers and data exceed the 100 MB book library limit.',
+        if (total > limit) {
+          throw LibraryFormatException(
+            'Book covers and data exceed the $megabytes book library limit.',
           );
         }
         files[hash.key] = cover;
@@ -519,19 +547,22 @@ class StorageService {
   }
 
   Future<ImportData?> pickImport() async {
-    final path = (await FilePicker.pickFile())?.path;
-    if (path == null) return null;
+    final picked = await FilePicker.pickFile();
+    if (picked == null) return null;
+    final path = picked.path;
+    if (path == null) {
+      throw const LibraryFormatException(
+        'That file could not be read. Choose a local backup.',
+      );
+    }
     final source = File(path);
     if (await source.length() > maxImportBytes) {
       throw const LibraryFormatException('Import file exceeds 100 MB.');
     }
+    final csv = path.toLowerCase().endsWith('.csv');
+    if (!csv && await _isZip(source)) return decodeBackupFile(path);
     final bytes = await source.readAsBytes();
-    if (path.toLowerCase().endsWith('.csv')) {
-      return ImportData(parseGoodreads(decodeCsvText(bytes)));
-    }
-    if (bytes.length >= 2 && bytes[0] == 80 && bytes[1] == 75) {
-      return decodeBackup(bytes);
-    }
+    if (csv) return ImportData(parseGoodreads(decodeCsvText(bytes)));
     // JSON never grants access to arbitrary paths on the importing phone.
     final String text;
     try {
@@ -546,6 +577,11 @@ class StorageService {
           .map((b) => b.copyWith(coverImagePath: null, updatedAt: b.updatedAt))
           .toList(),
     );
+  }
+
+  static Future<bool> _isZip(File file) async {
+    final head = await file.openRead(0, 2).expand((chunk) => chunk).toList();
+    return head.length == 2 && head[0] == 80 && head[1] == 75;
   }
 
   Future<List<Book>> materialize(ImportData data) async {

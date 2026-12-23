@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/backup_type.dart';
 import '../core/library.dart';
@@ -60,7 +59,11 @@ class MangaLibraryController extends LibraryController {
       if (entry == null) {
         await state.add(updated);
       } else {
-        await state.update(updated);
+        try {
+          await state.update(updated);
+        } on StateError catch (error) {
+          throw LibraryActionError(error.message);
+        }
       }
     }
   }
@@ -84,9 +87,12 @@ class MangaLibraryController extends LibraryController {
                 content: Text(outcome.message),
                 action: SnackBarAction(
                   label: 'Undo',
-                  onPressed: () => outcome.ids == null
-                      ? state.replaceAll(outcome.before)
-                      : state.restoreSome(outcome.before, outcome.ids!),
+                  onPressed: () => _undo(
+                    context,
+                    () => outcome.ids == null
+                        ? state.replaceAll(outcome.before)
+                        : state.restoreSome(outcome.before, outcome.ids!),
+                  ),
                 ),
               ),
             );
@@ -182,11 +188,25 @@ class MangaLibraryController extends LibraryController {
           content: Text('${ids.length} manga updated.'),
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () => state.restoreSome(before, ids),
+            onPressed: () =>
+                _undo(context, () => state.restoreSome(before, ids)),
           ),
         ),
       );
     }
+  }
+
+  /// Undo runs from a snack bar, where nothing else would see it fail.
+  void _undo(BuildContext context, Future<void> Function() restore) {
+    restore().catchError((Object _) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not undo. Free some space and try again.'),
+          ),
+        );
+      }
+    });
   }
 
   @override
@@ -310,7 +330,8 @@ class MangaLibraryController extends LibraryController {
                         content: Text('Started rereading ${entry.title}.'),
                         action: SnackBarAction(
                           label: 'Undo',
-                          onPressed: () => state.update(before),
+                          onPressed: () =>
+                              _undo(context, () => state.update(before)),
                         ),
                       ),
                     );
@@ -320,13 +341,7 @@ class MangaLibraryController extends LibraryController {
                 LibraryAction('link', 'Open reading link', Icons.open_in_new, (
                   _,
                 ) async {
-                  final uri = Uri.tryParse(entry.readUrl);
-                  if (uri == null ||
-                      !['http', 'https'].contains(uri.scheme) ||
-                      !await launchUrl(
-                        uri,
-                        mode: LaunchMode.externalApplication,
-                      )) {
+                  if (!await openWebLink(entry.readUrl)) {
                     throw const LibraryActionError(
                       'Could not open this reading link. Check it in Edit title.',
                     );
@@ -355,7 +370,8 @@ class MangaLibraryController extends LibraryController {
                       content: Text('${entry.title} deleted.'),
                       action: SnackBarAction(
                         label: 'Undo',
-                        onPressed: () => state.restoreRemoved(removed),
+                        onPressed: () =>
+                            _undo(context, () => state.restoreRemoved(removed)),
                       ),
                     ),
                   );

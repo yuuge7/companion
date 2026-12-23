@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -282,7 +283,17 @@ class _Cover extends StatelessWidget {
       child: ClipRRect(
         borderRadius: Radii.cover,
         child: path != null && File(path).existsSync()
-            ? Image.file(File(path), fit: BoxFit.cover)
+            ? Image.file(
+                File(path),
+                fit: BoxFit.cover,
+                // Decoded near row size, not at the stored 800px. Sized by
+                // height so square and wide covers still fill the portrait
+                // box sharply; covers down to 1:2 do too.
+                cacheHeight:
+                    (max(height, width * 2) *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+              )
             : Container(
                 color: c.plate,
                 alignment: Alignment.center,

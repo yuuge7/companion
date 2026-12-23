@@ -10,7 +10,7 @@ plugins {
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
 android {
@@ -75,8 +75,12 @@ android {
             } else if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
+                // Aggregate tasks such as `assemble` or `build` also produce
+                // the release variant.
                 val releaseTask = gradle.startParameter.taskNames.any {
-                    it.contains("release", ignoreCase = true)
+                    val name = it.substringAfterLast(':')
+                    name.contains("release", ignoreCase = true) ||
+                        name in setOf("assemble", "build", "bundle")
                 }
                 if (releaseTask && System.getenv("COMPANION_ALLOW_DEBUG_RELEASE") != "true") {
                     throw GradleException(

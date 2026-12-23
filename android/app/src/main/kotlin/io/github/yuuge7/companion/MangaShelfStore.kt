@@ -50,9 +50,9 @@ object MangaShelfStore {
                 val shelf = parse(before) ?: return false
                 if (!change(shelf)) return false
                 if (raw(context) == before) {
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    // A failed write must not show as a saved change.
+                    return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit().putString(KEY, shelf.toString()).commit()
-                    return true
                 }
             }
             false // the app kept saving; the tap is dropped rather than overwrite it

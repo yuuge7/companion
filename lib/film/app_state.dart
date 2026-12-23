@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -53,7 +55,9 @@ class AppState extends ChangeNotifier {
     validateRows(state['entries'] as List);
     for (final row in state['trash'] as List) {
       ShelfStore.parseRow(Map<String, dynamic>.from(row['entry'] as Map));
-      if (row['deletedAt'] is! int) {
+      final deletedAt = row['deletedAt'];
+      // Beyond DateTime's range, the trash would fail on its next save.
+      if (deletedAt is! int || deletedAt.abs() > 8640000000000000) {
         throw const FormatException('Invalid trash date.');
       }
     }
@@ -108,13 +112,6 @@ class AppState extends ChangeNotifier {
       entries.where((e) => e.status == status).length;
 
   int countOfKind(String kind) => entries.where((e) => e.kind == kind).length;
-
-  /// Runtime totalled across a slice of the shelf. Under seen that is time
-  /// already spent; anywhere else it is what the slice still owes you.
-  int minutesIn(List<ShelfEntry> list) => list.fold(
-    0,
-    (sum, e) => sum + (e.isSeen ? e.minutesSpent : e.minutesRemaining),
-  );
 
   /// Unknown runtimes sort last rather than as zero, so a blank field never
   /// jumps to the top of "shortest first".
@@ -198,7 +195,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> update(ShelfEntry entry) async {
     final i = entries.indexWhere((e) => e.id == entry.id);
-    if (i >= 0) entries[i] = entry;
+    if (i < 0) {
+      throw StateError('This title is no longer on your shelf.');
+    }
+    entries[i] = entry;
     await _persist();
   }
 
@@ -244,7 +244,7 @@ class AppState extends ChangeNotifier {
       'to': entry.watched + dir,
     });
     entry.watched += dir;
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
     entry.lastUpdated = DateTime.now().millisecondsSinceEpoch;
     // Stepping back below the last episode means the run is not finished
     // any more, so it goes back to the watchlist where a partly watched

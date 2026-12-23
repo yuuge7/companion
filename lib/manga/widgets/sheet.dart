@@ -39,17 +39,3 @@ class SectionLabel extends StatelessWidget {
     );
   }
 }
-
-/// The form field label, sitting on the same ruled baseline as its input.
-class FieldLabel extends StatelessWidget {
-  final String text;
-  const FieldLabel(this.text, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: SectionLabel(text),
-    );
-  }
-}

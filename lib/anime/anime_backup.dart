@@ -228,7 +228,14 @@ class AnimeBackup {
   }
 
   static List<AnimeEntry> _mal(String text) {
-    final document = XmlDocument.parse(text);
+    final XmlDocument document;
+    try {
+      document = XmlDocument.parse(text);
+    } on XmlException {
+      throw const FormatException(
+        'This MyAnimeList export is damaged. Export it again and retry.',
+      );
+    }
     if (document.rootElement.name.local != 'myanimelist' ||
         document.findAllElements('manga').isNotEmpty) {
       throw const FormatException(
@@ -243,96 +250,108 @@ class AnimeBackup {
     // here, as for the other formats, rather than saved and then unreadable.
     final malIds = <int>{};
     final now = DateTime.now().millisecondsSinceEpoch;
+    var index = 0;
     return rows.map((row) {
-      String field(String name) => row.getElement(name)?.innerText.trim() ?? '';
-      int? integer(String name) {
-        final raw = field(name);
-        if (raw.isEmpty || raw == '0') return null;
-        final value = int.tryParse(raw);
-        if (value == null || value < 0) throw FormatException('Invalid $name.');
-        return value;
-      }
-
-      String date(String name) {
-        final raw = field(name);
-        if (raw.isEmpty || raw.startsWith('0000')) return '';
-        return raw.endsWith('-00-00')
-            ? raw.substring(0, 4)
-            : raw.endsWith('-00')
-            ? raw.substring(0, 7)
-            : raw;
-      }
-
-      final format = switch (field('series_type').toLowerCase()) {
-        'movie' || '3' => AnimeFormat.movie,
-        'ova' || '2' => AnimeFormat.ova,
-        'ona' || '5' => AnimeFormat.ona,
-        'special' || '4' => AnimeFormat.special,
-        _ => AnimeFormat.tv,
-      };
-      final status = switch (field('my_status').toLowerCase()) {
-        'watching' || '1' => AnimeStatus.watching,
-        'completed' || '2' => AnimeStatus.completed,
-        'on-hold' || '3' => AnimeStatus.onHold,
-        'dropped' || '4' => AnimeStatus.dropped,
-        _ => AnimeStatus.planned,
-      };
-      final malId = integer('series_animedb_id');
-      if (malId != null && !malIds.add(malId)) {
+      index++;
+      try {
+        return _malRow(row, malIds, now);
+      } catch (error) {
         throw FormatException(
-          'This MyAnimeList export lists anime $malId more than once. Remove the extra copy and import again.',
+          'MyAnimeList row $index: ${error is FormatException ? error.message : "Invalid field."}',
         );
       }
-      final total = integer('series_episodes');
-      final watched = integer('my_watched_episodes') ?? 0;
-      // MAL's export has no edit or export time, so a row is only as new as
-      // its own dates (or my_last_updated, which some exporters add). Then
-      // importing an old export again never undoes newer local changes.
-      int? at(String date) {
-        final parts = date.split('-').map(int.tryParse).toList();
-        if (date.isEmpty || parts.contains(null)) return null;
-        return DateTime(
-          parts[0]!,
-          parts.length > 1 ? parts[1]! : 1,
-          parts.length > 2 ? parts[2]! : 1,
-        ).millisecondsSinceEpoch;
-      }
-
-      final edited = (int.tryParse(field('my_last_updated')) ?? 0) * 1000;
-      final dated = [
-        at(date('my_start_date')),
-        at(date('my_finish_date')),
-      ].whereType<int>().fold(0, (a, b) => a > b ? a : b);
-      final stamp = edited > 0 ? edited : dated;
-      return AnimeEntry.fromJson(
-        AnimeEntry(
-          id: malId == null ? null : 'mal-$malId',
-          malId: malId,
-          title: field('series_title'),
-          animeFormat: format,
-          status: status,
-          // Never past the series length, as for manga.
-          currentEpisode: format == AnimeFormat.movie
-              ? 0
-              : total != null && watched > total
-              ? total
-              : watched,
-          totalEpisodes: total,
-          updatedAt: stamp > now ? now : stamp,
-          rating: ((integer('my_score') ?? 0) / 2).clamp(0, 5).toDouble(),
-          note: field('my_comments'),
-          tags: field('my_tags')
-              .split(',')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty)
-              .toList(),
-          startedDate: date('my_start_date'),
-          finishedDate: date('my_finish_date'),
-          rewatches: integer('my_times_watched') ?? 0,
-        ).toJson(),
-        fromMalExport: true,
-      );
     }).toList();
+  }
+
+  static AnimeEntry _malRow(XmlElement row, Set<int> malIds, int now) {
+    String field(String name) => row.getElement(name)?.innerText.trim() ?? '';
+    int? integer(String name) {
+      final raw = field(name);
+      if (raw.isEmpty || raw == '0') return null;
+      final value = int.tryParse(raw);
+      if (value == null || value < 0) throw FormatException('Invalid $name.');
+      return value;
+    }
+
+    String date(String name) {
+      final raw = field(name);
+      if (raw.isEmpty || raw.startsWith('0000')) return '';
+      return raw.endsWith('-00-00')
+          ? raw.substring(0, 4)
+          : raw.endsWith('-00')
+          ? raw.substring(0, 7)
+          : raw;
+    }
+
+    final format = switch (field('series_type').toLowerCase()) {
+      'movie' || '3' => AnimeFormat.movie,
+      'ova' || '2' => AnimeFormat.ova,
+      'ona' || '5' => AnimeFormat.ona,
+      'special' || '4' => AnimeFormat.special,
+      _ => AnimeFormat.tv,
+    };
+    final status = switch (field('my_status').toLowerCase()) {
+      'watching' || '1' => AnimeStatus.watching,
+      'completed' || '2' => AnimeStatus.completed,
+      'on-hold' || '3' => AnimeStatus.onHold,
+      'dropped' || '4' => AnimeStatus.dropped,
+      _ => AnimeStatus.planned,
+    };
+    final malId = integer('series_animedb_id');
+    if (malId != null && !malIds.add(malId)) {
+      throw FormatException(
+        'This MyAnimeList export lists anime $malId more than once. Remove the extra copy and import again.',
+      );
+    }
+    final total = integer('series_episodes');
+    final watched = integer('my_watched_episodes') ?? 0;
+    // MAL's export has no edit or export time, so a row is only as new as
+    // its own dates (or my_last_updated, which some exporters add). Then
+    // importing an old export again never undoes newer local changes.
+    int? at(String date) {
+      final parts = date.split('-').map(int.tryParse).toList();
+      if (date.isEmpty || parts.contains(null)) return null;
+      return DateTime(
+        parts[0]!,
+        parts.length > 1 ? parts[1]! : 1,
+        parts.length > 2 ? parts[2]! : 1,
+      ).millisecondsSinceEpoch;
+    }
+
+    final edited = (int.tryParse(field('my_last_updated')) ?? 0) * 1000;
+    final dated = [
+      at(date('my_start_date')),
+      at(date('my_finish_date')),
+    ].whereType<int>().fold(0, (a, b) => a > b ? a : b);
+    final stamp = edited > 0 ? edited : dated;
+    return AnimeEntry.fromJson(
+      AnimeEntry(
+        id: malId == null ? null : 'mal-$malId',
+        malId: malId,
+        title: field('series_title'),
+        animeFormat: format,
+        status: status,
+        // Never past the series length, as for manga.
+        currentEpisode: format == AnimeFormat.movie
+            ? 0
+            : total != null && watched > total
+            ? total
+            : watched,
+        totalEpisodes: total,
+        updatedAt: stamp > now ? now : stamp,
+        rating: ((integer('my_score') ?? 0) / 2).clamp(0, 5).toDouble(),
+        note: field('my_comments'),
+        tags: field('my_tags')
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        startedDate: date('my_start_date'),
+        finishedDate: date('my_finish_date'),
+        rewatches: integer('my_times_watched') ?? 0,
+      ).toJson(),
+      fromMalExport: true,
+    );
   }
 
   static String csv(List<AnimeEntry> entries) {

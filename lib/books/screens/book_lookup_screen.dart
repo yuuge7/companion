@@ -54,10 +54,23 @@ class _BookLookupScreenState extends State<BookLookupScreen> {
     }
   });
   Future<void> _select(BookMetadata book) => _run(() async {
-    final details = book.edition.isEmpty
-        ? book
-        : await _lookup.edition(book.edition) ?? book;
-    if (mounted) setState(() => _selected = details);
+    var details = book;
+    String? note;
+    if (book.edition.isNotEmpty) {
+      try {
+        details = await _lookup.edition(book.edition) ?? book;
+      } catch (_) {
+        // The search result is still usable without the edition's extras.
+        note =
+            'Showing search details only. Edition details could not be loaded.';
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _selected = details;
+        _error = note;
+      });
+    }
   });
   @override
   Widget build(BuildContext context) => Scaffold(

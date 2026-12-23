@@ -429,7 +429,9 @@ class _EditSheetState extends State<_EditSheet> {
         )
         .toList(),
     onChanged: (value) {
-      if (value != null) onSelect(value);
+      if (value == null) return;
+      onSelect(value);
+      _markDirty();
     },
   );
 
@@ -474,6 +476,7 @@ class _EditSheetState extends State<_EditSheet> {
       setState(
         () => v.setDate(picked, v.precision == 'unknown' ? 'day' : v.precision),
       );
+      _markDirty();
     }
   }
 
@@ -491,7 +494,10 @@ class _EditSheetState extends State<_EditSheet> {
           : 'How well you remember this date',
       enabled: !undated,
       position: PopupMenuPosition.under,
-      onSelected: (p) => setState(() => v.setPrecision(p)),
+      onSelected: (p) {
+        setState(() => v.setPrecision(p));
+        _markDirty();
+      },
       itemBuilder: (_) => [
         for (final entry in _precisionLabels.entries)
           PopupMenuItem(
@@ -607,7 +613,10 @@ class _EditSheetState extends State<_EditSheet> {
               // A seen title has been seen; removing the last viewing is a
               // change of shelf, not of tally.
               onTap: canDelete
-                  ? () => setState(() => _viewings.remove(v))
+                  ? () {
+                      setState(() => _viewings.remove(v));
+                      _markDirty();
+                    }
                   : null,
               child: SizedBox(
                 width: 40,
@@ -651,7 +660,10 @@ class _EditSheetState extends State<_EditSheet> {
             decoration: const InputDecoration(
               labelText: 'Where · cinema, home…',
             ),
-            onChanged: (value) => v.location = value.trim(),
+            onChanged: (value) {
+              v.location = value.trim();
+              _markDirty();
+            },
           ),
           const SizedBox(height: 8),
           TextFormField(
@@ -660,7 +672,10 @@ class _EditSheetState extends State<_EditSheet> {
             decoration: const InputDecoration(
               labelText: 'With whom · optional',
             ),
-            onChanged: (value) => v.company = value.trim(),
+            onChanged: (value) {
+              v.company = value.trim();
+              _markDirty();
+            },
           ),
           const SizedBox(height: 18),
         ],
@@ -670,7 +685,10 @@ class _EditSheetState extends State<_EditSheet> {
           label: 'Add a viewing',
           excludeSemantics: true,
           child: InkWell(
-            onTap: () => setState(() => _viewings.insert(0, Viewing.now())),
+            onTap: () {
+              setState(() => _viewings.insert(0, Viewing.now()));
+              _markDirty();
+            },
             child: Container(
               height: 48,
               alignment: Alignment.center,

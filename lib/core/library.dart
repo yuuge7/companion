@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'backup_type.dart';
 import 'design.dart';
@@ -161,6 +163,18 @@ class LibraryMetric {
 class LibraryActionError implements Exception {
   const LibraryActionError(this.message);
   final String message;
+}
+
+/// Opens a saved web link outside the app. False when [link] is not a web
+/// link or nothing on the device can open it.
+Future<bool> openWebLink(String link) async {
+  final uri = Uri.tryParse(link);
+  if (uri == null || !['http', 'https'].contains(uri.scheme)) return false;
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } on PlatformException {
+    return false;
+  }
 }
 
 abstract class LibraryController extends ChangeNotifier {
@@ -993,33 +1007,47 @@ class _LibraryDataPageState extends State<LibraryDataPage> {
     appBar: AppBar(
       title: Text('${widget.controller.mode.label} import & export'),
     ),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Text('Backups', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 12),
-        Text(widget.description),
-        const SizedBox(height: 24),
-        ...widget.actions.map(
-          (action) => Column(
-            children: [
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 4,
-                  vertical: 6,
-                ),
-                leading: Icon(action.icon),
-                title: Text(action.label),
-                subtitle: _busy == action.id ? const Text('Working…') : null,
-                trailing: const Icon(Icons.chevron_right),
-                enabled: _busy == null,
-                onTap: () => _run(action),
-              ),
-              const Divider(height: 1),
-            ],
-          ),
-        ),
-      ],
+    body: ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => _actions(context),
     ),
+  );
+
+  Widget _actions(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(20),
+    children: [
+      Text('Backups', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 12),
+      Text(widget.description),
+      const SizedBox(height: 24),
+      ...widget.actions.map((action) {
+        // An unreadable library would export as empty; only recovery runs.
+        final blocked =
+            widget.controller.locked &&
+            action.id != 'import' &&
+            action.id != 'recovery';
+        return Column(
+          children: [
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 4,
+                vertical: 6,
+              ),
+              leading: Icon(action.icon),
+              title: Text(action.label),
+              subtitle: _busy == action.id
+                  ? const Text('Working…')
+                  : blocked
+                  ? const Text('Available after the library is recovered.')
+                  : null,
+              trailing: const Icon(Icons.chevron_right),
+              enabled: _busy == null && !blocked,
+              onTap: () => _run(action),
+            ),
+            const Divider(height: 1),
+          ],
+        );
+      }),
+    ],
   );
 }

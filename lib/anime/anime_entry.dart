@@ -239,7 +239,13 @@ class AnimeEntry {
 
   /// Moves to another shelf. Completing a title adds today as its finish date
   /// if it has none, so the diary includes it. Existing dates never change.
-  AnimeEntry withStatus(AnimeStatus next, {DateTime? now}) {
+  /// Unless [fillProgress] is false, completing also logs the rest of a
+  /// known length as watched.
+  AnimeEntry withStatus(
+    AnimeStatus next, {
+    DateTime? now,
+    bool fillProgress = true,
+  }) {
     if (next == status) return this;
     final at = now ?? DateTime.now();
     final json = toJson()
@@ -247,6 +253,23 @@ class AnimeEntry {
       ..['updatedAt'] = at.millisecondsSinceEpoch;
     if (next == AnimeStatus.completed && finishedDate.isEmpty) {
       json['finishedDate'] = at.toLocal().toIso8601String().substring(0, 10);
+    }
+    // A completed title was watched to the end, when the end is known.
+    final end = total;
+    if (fillProgress &&
+        next == AnimeStatus.completed &&
+        end != null &&
+        end > position) {
+      json[isMovie ? 'watchedMinutes' : 'currentEpisode'] = end;
+      json['history'] = [
+        ...history,
+        {
+          'at': json['updatedAt'],
+          'unit': isMovie ? 'minutes' : 'episodes',
+          'from': position,
+          'to': end,
+        },
+      ];
     }
     return AnimeEntry.fromJson(json);
   }

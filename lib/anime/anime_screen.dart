@@ -36,6 +36,7 @@ class _AnimeEditorState extends State<AnimeEditor> {
       ),
     );
     if (item == null || !mounted) return;
+    _markDirty();
     setState(() {
       _fields['title']!.text = item.title;
       for (final (key, value) in [
@@ -136,7 +137,10 @@ class _AnimeEditorState extends State<AnimeEditor> {
       // A new title keeps only the dates that were entered. Moving an existing
       // one follows the same rules as everywhere else.
       if (widget.initial == null) json['status'] = _status.name;
-      Navigator.pop(context, AnimeEntry.fromJson(json).withStatus(_status));
+      final entry = AnimeEntry.fromJson(json);
+      // Progress typed in this edit is kept as typed.
+      final typed = entry.position != widget.initial?.position;
+      Navigator.pop(context, entry.withStatus(_status, fillProgress: !typed));
     } catch (e) {
       // "Invalid <field>." names an internal key; the form says which field.
       ScaffoldMessenger.of(context).showSnackBar(
@@ -319,8 +323,10 @@ class _AnimeEditorState extends State<AnimeEditor> {
               SharedStarRating(
                 value: _rating,
                 halfStars: true,
-                onChanged: (value) =>
-                    setState(() => _rating = value.toDouble()),
+                onChanged: (value) {
+                  setState(() => _rating = value.toDouble());
+                  _markDirty();
+                },
               ),
               const Text(SharedStarRating.halfStarHint),
               const SizedBox(height: 16),

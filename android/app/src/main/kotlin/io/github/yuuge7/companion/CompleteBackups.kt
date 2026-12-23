@@ -28,6 +28,7 @@ object CompleteBackups {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
+    fun isRunning(): Boolean = running.get()
     var foreground: MethodChannel? = null
     private fun prefs(context: Context) = context.getSharedPreferences("companion-backups", Context.MODE_PRIVATE)
     fun usesFolder(context: Context, uri: String) = prefs(context).getString("folder", null) == uri
@@ -91,6 +92,9 @@ object CompleteBackups {
         val app = context.applicationContext
         if (!prefs(app).contains("folder")) { completion("Choose a backup folder first."); return {} }
         if (!running.compareAndSet(false, true)) { completion("A complete backup is already running."); return {} }
+        // Nothing else runs now, so any staged archive left behind by a
+        // killed process is stale.
+        File(app.filesDir, "companion-auto").listFiles()?.forEach { it.delete() }
         val cancelled = AtomicBoolean(false)
         var engine: FlutterEngine? = null
         var finished = false

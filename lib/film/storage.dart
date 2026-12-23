@@ -136,6 +136,7 @@ class ShelfStore {
 
   List<ShelfEntry> load() {
     loadFailed = false;
+    recovered = false;
     trash = [];
     snapshot = null;
     snapshotAt = null;

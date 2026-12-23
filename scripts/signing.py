@@ -63,6 +63,24 @@ def properties_text(config):
     return ''.join(f'{name}={config[name]}\n' for name in ('storeFile', 'storePassword', 'keyAlias', 'keyPassword'))
 
 
+def gradle_properties_text(config):
+    """key.properties for Gradle, which reads it with java.util.Properties:
+    a backslash or leading blank in a password would otherwise be lost, and
+    the file is read as ISO-8859-1, so anything outside ASCII is escaped."""
+    def unicode_escape(char):
+        if 0x20 <= ord(char) < 0x7f:
+            return char
+        units = char.encode('utf-16-be')
+        return ''.join(f'\\u{int.from_bytes(units[i:i + 2], "big"):04x}'
+                       for i in range(0, len(units), 2))
+
+    def escape(value):
+        value = ''.join(unicode_escape(c) for c in value.replace('\\', '\\\\'))
+        return '\\' + value if value[:1] in (' ', '\t', '\f') else value
+    return ''.join(f'{name}={escape(config[name])}\n'
+                   for name in ('storeFile', 'storePassword', 'keyAlias', 'keyPassword'))
+
+
 def signing_env(config):
     return {**os.environ, 'ANDROID_KEYSTORE_PASSWORD': config['storePassword'],
             'ANDROID_KEY_PASSWORD': config['keyPassword']}
@@ -90,7 +108,7 @@ def configure():
     expected = fingerprint(KEYSTORE, config['keyAlias'], env)
     verify_private_key(KEYSTORE, config['keyAlias'], env)
     config['storeFile'] = KEYSTORE.name
-    ANDROID_CONFIG.write_text(properties_text(config), encoding='utf-8')
+    ANDROID_CONFIG.write_text(gradle_properties_text(config), encoding='utf-8')
     BASE64_EXPORT.write_text(base64.b64encode(KEYSTORE.read_bytes()).decode('ascii'), encoding='ascii')
     print(f'Configured permanent signing identity. Certificate SHA-256: {expected}')
 

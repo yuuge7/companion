@@ -33,9 +33,21 @@ class AddEditBookScreen extends StatefulWidget {
 
 class _AddEditBookScreenState extends State<AddEditBookScreen> {
   bool _dirty = false;
+  final _temporary = <String>[];
+
+  /// Covers a save may still read: one in progress, or one that failed and
+  /// can be retried after this screen closes.
+  final _inUse = <String>{};
   void _markDirty() {
     if (!_dirty) setState(() => _dirty = true);
   }
+
+  /// setState for edits made outside a form field, which Form.onChanged
+  /// does not see.
+  void _edit(VoidCallback change) => setState(() {
+    change();
+    _dirty = true;
+  });
 
   final _form = GlobalKey<FormState>();
   late final _lookup = widget.lookup ?? BookLookup();
@@ -88,6 +100,11 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
 
   @override
   void dispose() {
+    // The picked photo keeps its location metadata and the crop is only a
+    // draft; the saved cover is a cleaned copy in app storage.
+    for (final path in _temporary) {
+      if (!_inUse.contains(path)) File(path).delete().ignore();
+    }
     _details.dispose();
     for (final c in _fields.values) {
       c.dispose();
@@ -169,7 +186,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
               (b.title.toLowerCase() == result.title.toLowerCase() &&
                   b.author.toLowerCase() == result.author.toLowerCase())),
     );
-    setState(() {
+    _edit(() {
       // Only fill what the lookup knows; keep anything else already typed.
       void fill(String name, String? value) {
         if (value != null && value.isNotEmpty) _fields[name]!.text = value;
@@ -196,11 +213,15 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
         maxWidth: 1600,
         maxHeight: 2400,
       );
-      if (picked == null || !mounted) return;
+      if (picked == null) return;
+      _temporary.add(picked.path);
+      if (!mounted) return;
       final path = await Navigator.of(context).push<String>(
         MaterialPageRoute(builder: (_) => CoverCropScreen(path: picked.path)),
       );
-      if (path != null && mounted) setState(() => _cover = path);
+      if (path == null) return;
+      _temporary.add(path);
+      if (mounted) _edit(() => _cover = path);
     } catch (_) {
       if (mounted) {
         setState(
@@ -373,9 +394,20 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
       }
     }
     b = b.copyWith(sessions: sessions);
+    final cover = b.coverImagePath;
+    if (cover != null) _inUse.add(cover);
     final ok = widget.book == null
         ? await library.addBook(b)
         : await library.updateBook(b);
+    // A failed save can be retried after this screen closes, and the retry
+    // reads the cover again from where it was picked.
+    if (cover != null && (ok || !library.canRetry)) {
+      _inUse.remove(cover);
+      // Closed while saving: dispose left this draft for the save.
+      if (!mounted && _temporary.contains(cover)) {
+        File(cover).delete().ignore();
+      }
+    }
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context);
@@ -397,7 +429,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
       lastDate: today,
     );
     if (picked == null || !mounted) return;
-    setState(() {
+    _edit(() {
       if (end) {
         _end = _precision == DatePrecision.approximate
             ? snapToMonthEnd(picked)
@@ -466,7 +498,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                             ),
                             if (_cover != null)
                               TextButton(
-                                onPressed: () => setState(() => _cover = null),
+                                onPressed: () => _edit(() => _cover = null),
                                 child: const Text('Remove'),
                               ),
                           ],
@@ -481,7 +513,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
               field('Author'),
               CollectionFields(
                 value: _collection,
-                onChanged: (v) => setState(() => _collection = v),
+                onChanged: (v) => _edit(() => _collection = v),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<BookFormat>(
@@ -500,7 +532,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                       (f) => DropdownMenuItem(value: f, child: Text(f.label)),
                     )
                     .toList(),
-                onChanged: (f) => setState(() => _format = f!),
+                onChanged: (f) => _edit(() => _format = f!),
               ),
               const SizedBox(height: 14),
               if (_format == BookFormat.audiobook)
@@ -516,7 +548,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                       (s) => DropdownMenuItem(value: s, child: Text(s.label)),
                     )
                     .toList(),
-                onChanged: (s) => setState(() => _status = s!),
+                onChanged: (s) => _edit(() => _status = s!),
               ),
               const SizedBox(height: 14),
               if (_status == BookStatus.dropped)
@@ -529,7 +561,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
                   values: DatePrecision.values,
                   value: _precision,
                   labelOf: (p) => p.label,
-                  onChanged: (p) => setState(() {
+                  onChanged: (p) => _edit(() {
                     _precision = p;
                     if (p == DatePrecision.approximate) {
                       _start = snapToMonthStart(_start);
@@ -560,7 +592,7 @@ class _AddEditBookScreenState extends State<AddEditBookScreen> {
               if (_status == BookStatus.read)
                 StarRating(
                   value: _rating,
-                  onChanged: (v) => setState(() => _rating = v),
+                  onChanged: (v) => _edit(() => _rating = v),
                 ),
               const SizedBox(height: 20),
               ExpansionTile(

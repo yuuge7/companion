@@ -250,6 +250,13 @@ class MainActivity : FlutterFragmentActivity() {
             // The folder query and preference commits can block, so keep them off the UI thread.
             io.execute {
                 try {
+                    // Checked before taking a grant that would then be left behind.
+                    if (complete && CompleteBackups.isRunning()) {
+                        runOnUiThread {
+                            result.error("busy", "A complete backup is running. Choose the folder when it finishes.", null)
+                        }
+                        return@execute
+                    }
                     // Backups write files and read them back, so both grants are required.
                     contentResolver.takePersistableUriPermission(uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)

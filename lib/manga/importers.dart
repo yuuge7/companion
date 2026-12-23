@@ -105,8 +105,14 @@ ParsedBackup? parseBackupFile(Uint8List bytes) {
     }
   }
 
-  final mihon = parseMihonBackup(data);
-  if (mihon != null) return ParsedBackup(BackupSource.mihon, mihon);
+  final mihon = _parseMihon(data);
+  if (mihon != null) {
+    return ParsedBackup(
+      BackupSource.mihon,
+      mihon.entries,
+      skipped: mihon.skipped,
+    );
+  }
   return null;
 }
 
@@ -374,11 +380,15 @@ List<MangaEntry>? parseAnimePlanetJson(String raw) {
 ///
 /// Field numbers follow Mihon's `Backup`, `BackupManga`, `BackupChapter`,
 /// `BackupTracking` and `BackupHistory` models.
-List<MangaEntry>? parseMihonBackup(Uint8List data) {
+List<MangaEntry>? parseMihonBackup(Uint8List data) =>
+    _parseMihon(data)?.entries;
+
+({List<MangaEntry> entries, int skipped})? _parseMihon(Uint8List data) {
   try {
     final r = _Proto(data);
     final out = <MangaEntry>[];
     var sawManga = false;
+    var skipped = 0;
     while (!r.done) {
       final (field, wire) = r.tag();
       if (field == 1 && wire == 2) {
@@ -389,12 +399,13 @@ List<MangaEntry>? parseMihonBackup(Uint8List data) {
           if (entry != null) out.add(entry);
         } catch (_) {
           // One damaged title must not cost the rest of the library.
+          skipped++;
         }
       } else {
         r.skip(wire);
       }
     }
-    return sawManga ? out : null;
+    return sawManga ? (entries: out, skipped: skipped) : null;
   } catch (_) {
     return null;
   }

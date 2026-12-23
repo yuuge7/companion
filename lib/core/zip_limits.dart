@@ -42,6 +42,26 @@ class _CappedOutput extends OutputMemoryStream {
   }
 }
 
+/// Checks the central directory of [bytes] before anything is inflated.
+///
+/// The archive package reads a Unix symbolic link's target while decoding,
+/// capped only by the size its header declares, so a link entry could
+/// inflate to gigabytes before [readZipEntry] sees it. Throws [unsafe] for
+/// links and for entries that together declare more than [limit] bytes.
+void checkZipHeaders(Uint8List bytes, int limit, Exception Function() unsafe) {
+  final directory = ZipDirectory()..read(InputMemoryStream(bytes));
+  var declared = 0;
+  for (final header in directory.fileHeaders) {
+    final link =
+        header.versionMadeBy >> 8 == 3 &&
+        (header.externalFileAttributes >> 16) & 0xF000 == 0xA000;
+    declared += header.uncompressedSize;
+    if (link || header.uncompressedSize < 0 || declared > limit) {
+      throw unsafe();
+    }
+  }
+}
+
 /// Inflates [file] into at most [limit] bytes, so a small archive cannot
 /// expand to gigabytes, and throws [tooLarge] past that. The archive package
 /// also stops at the size an entry declares; this cap holds even if a

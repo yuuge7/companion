@@ -56,7 +56,11 @@ class ReadEvent {
     if (!at.isFinite || !from.isFinite || !to.isFinite) return null;
     // Outside DateTime's range, an event would crash every date view.
     if (at.abs() > MangaEntry.maxTime) return null;
-    return ReadEvent(at: at.toInt(), from: from.toInt(), to: to.toInt());
+    return ReadEvent(
+      at: at.toInt(),
+      from: from.clamp(0, MangaEntry.maxCount).toInt(),
+      to: to.clamp(0, MangaEntry.maxCount).toInt(),
+    );
   }
 
   @override
@@ -325,7 +329,8 @@ class MangaEntry {
   static num halfStars(Object? v) {
     final value = v is num ? v : num.tryParse('$v');
     if (value == null || !value.isFinite) return 0;
-    final halves = (value * 2).round().clamp(0, 10);
+    // Clamped first: doubling a huge finite rating overflows to infinity.
+    final halves = (value.clamp(0, 5) * 2).round();
     return halves.isEven ? halves ~/ 2 : halves / 2;
   }
 

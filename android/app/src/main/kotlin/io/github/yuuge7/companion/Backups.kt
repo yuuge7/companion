@@ -77,7 +77,9 @@ object Backups {
         try {
             val tree = Uri.parse(requireNotNull(p.getString("folder", null)))
             val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val entries = entries(context)
+            val entries = try { entries(context) }
+                catch (e: org.json.JSONException) { throw ShelfUnreadableException(e) }
+                catch (e: IllegalArgumentException) { throw ShelfUnreadableException(e) }
             @Suppress("DEPRECATION") val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
             val content = JSONObject().put("app", "Screen Companion").put("schemaVersion", 2)
                 .put("exportedAt", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
@@ -96,7 +98,9 @@ object Backups {
             NativeDiagnostics.record(context, e, "backup write")
             // Failed writes never count as a backup and never displace an older one.
             created?.let { try { DocumentsContract.deleteDocument(context.contentResolver, it) } catch (_: Exception) { } }
-            p.edit().putString("error", "Backup failed. Reconnect the folder or free some space.").commit()
+            val message = if (e is ShelfUnreadableException) "Backup skipped: the film shelf could not be read. Open Film to recover it."
+                else "Backup failed. Reconnect the folder or free some space."
+            p.edit().putString("error", message).commit()
             throw e
         }
         // The new file is verified and safe from here on. A cleanup problem must
@@ -124,6 +128,9 @@ object Backups {
     }
 }
 
+/** The film shelf on disk is damaged; only the app's recovery can fix it. */
+class ShelfUnreadableException(cause: Exception) : Exception(cause)
+
 object NativeDiagnostics {
     @Synchronized fun record(context: Context, error: Exception, source: String) {
         try {
@@ -139,7 +146,10 @@ class BackupJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         executor.execute {
             var retry = false
-            try { Backups.write(this) } catch (_: Exception) { retry = true }
+            try { Backups.write(this) }
+            // Damaged shelf data fails the same way every time; retrying cannot help.
+            catch (_: ShelfUnreadableException) { }
+            catch (_: Exception) { retry = true }
             jobFinished(params, retry)
         }
         return true
