@@ -409,7 +409,8 @@ class ShelfStore {
     'entries': entries.map((e) => e.toJson()).toList(),
   });
 
-  static final _formulaStart = RegExp(r'^[=+\-@\t\r]');
+  // Leading blanks too: some spreadsheets trim them and then run a formula.
+  static final _formulaStart = RegExp(r'^\s*[=+\-@\t\r]');
 
   static String toCsv(List<ShelfEntry> entries) {
     String cell(Object? v) {

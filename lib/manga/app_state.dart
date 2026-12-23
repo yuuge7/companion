@@ -69,6 +69,7 @@ class AppState extends ChangeNotifier {
     await _store.save(incoming);
     _version++;
     _entries = incoming.toList();
+    _takeOutsideChanges();
     _store.loadFailed = false;
     notifyListeners();
     onSaved?.call();
@@ -101,8 +102,24 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+    _takeOutsideChanges();
     notifyListeners();
     onSaved?.call();
+  }
+
+  /// The save kept titles the home screen widget changed while this list
+  /// was older; take them so memory matches what was written.
+  void _takeOutsideChanges() {
+    if (!_store.hasOutsideChanges) return;
+    var changed = false;
+    for (var i = 0; i < _entries.length; i++) {
+      final outside = _store.outsideVersion(_entries[i]);
+      if (outside != null) {
+        _entries[i] = outside;
+        changed = true;
+      }
+    }
+    if (changed) _version++;
   }
 
   /// Picks up changes written outside the app, e.g. by the home screen

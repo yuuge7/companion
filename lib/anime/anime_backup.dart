@@ -357,7 +357,8 @@ class AnimeBackup {
   static String csv(List<AnimeEntry> entries) {
     String cell(Object? raw) {
       var value = raw?.toString() ?? '';
-      if (RegExp(r'^[=+\-@\t\r]').hasMatch(value)) value = "'$value";
+      // Leading blanks too: some spreadsheets trim them, then run a formula.
+      if (RegExp(r'^\s*[=+\-@\t\r]').hasMatch(value)) value = "'$value";
       return '"${value.replaceAll('"', '""')}"';
     }
 

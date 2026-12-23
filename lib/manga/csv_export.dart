@@ -48,11 +48,12 @@ String toCsv(List<MangaEntry> entries) {
   return out.toString();
 }
 
-/// Quotes when needed. A leading = + - @ is prefixed with ' so a
-/// spreadsheet never runs a title from an imported file as a formula.
+/// Quotes when needed. A leading = + - @, even after blanks that some
+/// spreadsheets trim, is prefixed with ' so a spreadsheet never runs a title
+/// from an imported file as a formula.
 String _text(String s) {
   var v = s;
-  if (v.isNotEmpty && '=+-@\t\r'.contains(v[0])) v = "'$v";
+  if (RegExp(r'^\s*[=+\-@\t\r]').hasMatch(v)) v = "'$v";
   if (v.contains(RegExp('[",\r\n]'))) {
     v = '"${v.replaceAll('"', '""')}"';
   }
